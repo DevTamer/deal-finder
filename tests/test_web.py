@@ -113,6 +113,26 @@ def test_schedule_rejects_bad_input(request_, body):
     assert request_("POST", "/api/schedule", body, **{"Content-Type": "application/json"})[0] == 400
 
 
+def test_tailnet_name_must_be_allowed(cfg):
+    server = make_server(cfg.path, 0, ["mac.tail1234.ts.net"])
+    threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()
+
+    def status(host):
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=5)
+        conn.request("GET", "/api/overview", headers={"Host": host})
+        try:
+            return conn.getresponse().status
+        finally:
+            conn.close()
+
+    try:
+        assert status("mac.tail1234.ts.net") == 200
+        assert status("evil.example") == 403
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def test_schedule_is_locked_for_other_configs(cfg):
     with pytest.raises(schedule.ScheduleError, match="can be scheduled"):
         schedule.set_minutes(60, cfg.base_dir)

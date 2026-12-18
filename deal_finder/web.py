@@ -1,6 +1,7 @@
 """Local web page for browsing listings: deal-finder ui.
 
-Listens on this Mac only. Titles, descriptions and Claude's replies all contain text written by
+Listens on this Mac only; a local proxy such as `tailscale serve` can pass on requests for the
+host names in ui.allowed_hosts. Titles, descriptions and Claude's replies all contain text written by
 strangers, so the page inserts everything as plain text and the CSP blocks inline scripts.
 """
 
@@ -14,6 +15,7 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Iterable
 from urllib.parse import parse_qs, urlsplit
 
 from . import schedule
@@ -162,6 +164,7 @@ def schedule_info(cfg: Config) -> dict:
 
 class Handler(BaseHTTPRequestHandler):
     config_path: Path  # set by make_server
+    allowed_hosts: frozenset[str] = frozenset()
 
     def do_GET(self) -> None:
         if not self._is_local():
@@ -225,7 +228,8 @@ class Handler(BaseHTTPRequestHandler):
     def _is_local(self) -> bool:
         """Refuse other host names, so a web page cannot reach us through DNS rebinding."""
         port = self.server.server_address[1]
-        return self.headers.get("Host") in (f"127.0.0.1:{port}", f"localhost:{port}")
+        host = (self.headers.get("Host") or "").lower()
+        return host in (f"127.0.0.1:{port}", f"localhost:{port}") or host in self.allowed_hosts
 
     def _json(self, status: int, data: dict) -> None:
         self._send(status, "application/json", json.dumps(data).encode())
@@ -249,5 +253,6 @@ class Handler(BaseHTTPRequestHandler):
         pass  # keep the terminal quiet
 
 
-def make_server(config_path: Path, port: int) -> ThreadingHTTPServer:
-    return ThreadingHTTPServer(("127.0.0.1", port), type("BoundHandler", (Handler,), {"config_path": config_path}))
+def make_server(config_path: Path, port: int, allowed_hosts: Iterable[str] = ()) -> ThreadingHTTPServer:
+    bound = {"config_path": config_path, "allowed_hosts": frozenset(allowed_hosts)}
+    return ThreadingHTTPServer(("127.0.0.1", port), type("BoundHandler", (Handler,), bound))

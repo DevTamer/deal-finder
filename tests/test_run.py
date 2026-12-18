@@ -180,6 +180,14 @@ def test_stale_alerts_are_dropped(world, capsys):
     assert "giving up" in capsys.readouterr().out
 
 
+def test_listing_waits_when_no_detail_page_is_left(world):
+    with world.config.open("a") as fh:
+        fh.write("max_detail_pages_per_run: 0\n")
+    world.run()
+    assert world.sent == []
+    assert world.rows("SELECT evaluated_at FROM listings") == [(None,)]
+
+
 def test_run_records_price_changes_and_description(world):
     for price in (1500.0, 1500.0, 1000.0, None, 1000.0, 1200.0):
         world.site.price = price

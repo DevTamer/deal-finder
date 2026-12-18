@@ -22,6 +22,11 @@ claude:
   max_evaluations_per_run: 15
   # API key: read from ANTHROPIC_API_KEY in .env
 
+# Only for opening the page from other devices through a proxy on this Mac, such as
+# `tailscale serve`. List the host name they use. See "From your phone" in README.md.
+# ui:
+#   allowed_hosts: [my-mac.my-tailnet.ts.net]
+
 database: deals.db
 max_detail_pages_per_run: 8      # listing pages opened per run to read descriptions (size, components)
 block_cooldown_hours: 12         # after a CAPTCHA/block page, leave that site alone this long

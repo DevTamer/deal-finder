@@ -69,6 +69,7 @@ class Config:
     database: Path
     max_detail_pages_per_run: int = 8
     block_cooldown_hours: float = 12.0
+    ui_allowed_hosts: list[str] = field(default_factory=list)
 
 
 def load_dotenv(path: Path) -> None:
@@ -181,4 +182,5 @@ def load_config(path: str | Path) -> Config:
         database=_resolve(base, raw.get("database", "deals.db")),
         max_detail_pages_per_run=int(raw.get("max_detail_pages_per_run", 8)),
         block_cooldown_hours=float(raw.get("block_cooldown_hours", 12)),
+        ui_allowed_hosts=[h.lower() for h in _as_list((raw.get("ui") or {}).get("allowed_hosts"))],
     )

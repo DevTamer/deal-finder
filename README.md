@@ -68,6 +68,20 @@ run it by hand.
 
 Logs from scheduled runs go to `logs/deal-finder.log`.
 
+### From your phone
+
+The page listens on this Mac only. With Tailscale you can put it in front of your own devices:
+
+1. In `config.yaml`, set `ui.allowed_hosts` to this Mac's tailnet name, like
+   `my-mac.my-tailnet.ts.net` (`tailscale status --json` shows it as `DNSName`).
+   Requests for any other host name are refused.
+2. Keep `.venv/bin/deal-finder ui --no-open --port 8770` running. Restart it after changing `ui`.
+3. `tailscale serve --bg 8770`, then open `https://my-mac.my-tailnet.ts.net` on the phone.
+   `tailscale serve reset` takes it down.
+
+Every device on the tailnet can then change searches and the schedule. Do not use
+`tailscale funnel`: it would put the page on the public internet, and there is no password.
+
 ## Searches
 
 The page (`deal-finder ui`) lists them as items. You can add, edit, rename and remove them there;

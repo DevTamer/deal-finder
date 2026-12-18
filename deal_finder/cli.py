@@ -103,7 +103,9 @@ def handle_listing(l, seen, search, site, page, cfg, store, evaluator, budget, d
     if not ok:
         return "filtered"
 
-    if search.fetch_details and budget.details > 0 and not l.description:
+    if search.fetch_details and not l.description:
+        if budget.details <= 0:
+            return "deferred"  # judged with its description next run, not on the title alone
         pause(cfg.browser, scale=0.6)
         load(page, l.url, cfg.browser, scroll_steps=1)
         l.description = site.detail_text(page)
@@ -288,7 +290,7 @@ def cmd_ui(cfg: Config, args) -> int:
     from .web import make_server
 
     try:
-        server = make_server(cfg.path, args.port)
+        server = make_server(cfg.path, args.port, cfg.ui_allowed_hosts)
     except OSError as e:
         print(f"Could not use port {args.port} ({e.strerror}). Is the page already open? "
               f"Try http://127.0.0.1:{args.port} or pass --port.", file=sys.stderr)
