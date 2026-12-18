@@ -21,7 +21,7 @@ from .lock import Busy, hold_lock
 from .store import Store
 
 TEXT = ("name", "query", "criteria", "craigslist_category")
-LISTS = ("sites", "craigslist_regions", "include_any", "exclude_any")
+LISTS = ("sites", "craigslist_regions", "include_any", "exclude_any", "shop_sizes")
 PRICES = ("min_price", "max_price")
 FIELDS = TEXT + LISTS + PRICES
 
@@ -37,6 +37,8 @@ def save_item(path: Path, database: Path, was: str | None, fields: dict, share_c
     """
     fields = _clean(fields)
     doc = _read(path)
+    if "shops" in fields["sites"] and not doc.get("shops"):
+        raise ItemError("List the shops in config.yaml first. config.example.yaml shows how.")
     items = doc["searches"]
     if was is None:
         item = CommentedMap()
@@ -49,6 +51,8 @@ def save_item(path: Path, database: Path, was: str | None, fields: dict, share_c
     old_criteria = item.get("criteria")
     sharing = [i for i in items if i is not item and old_criteria and i.get("criteria") == old_criteria]
     for key in FIELDS:
+        if key.startswith("craigslist") and "craigslist" not in fields["sites"]:
+            continue  # unused, so neither add the defaults nor drop what is there
         _assign(item, key, fields[key])
     if share_criteria:
         for other in sharing:

@@ -138,3 +138,16 @@ def test_typical_price_ignores_excluded_words_but_not_the_price_range(path, tmp_
     see("4", 3200.0)  # a price change is still one listing
     assert typical_price(s.recent(-1), search) == {"count": 5, "median": 1400, "low": 1200, "high": 3000}
     s.close()
+
+
+def test_shops_item_gets_no_craigslist_settings(path):
+    new = form(path, name="From shops", sites=["shops"], shop_sizes=["61"])
+    assert save(path, None, new)["From shops"].shop_sizes == ["61"]
+    assert not [l for l in changed_lines(path) if "craigslist" in l]
+
+
+def test_shops_need_a_list_of_shops(path):
+    text = path.read_text()
+    path.write_text(text[: text.index("shops_every_hours")] + text[text.index("searches:"):])
+    with pytest.raises(ItemError, match="config.example.yaml"):
+        save(path, "Roubaix", form(path, sites=["shops"]))

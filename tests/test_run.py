@@ -8,6 +8,7 @@ import pytest
 
 from deal_finder import cli
 from deal_finder.sites.base import BlockedError, Listing
+from deal_finder.sites.shops import Offer, Product
 from deal_finder.store import Store
 
 
@@ -219,3 +220,37 @@ def test_old_database_is_upgraded_once(tmp_path):
         assert [tuple(r) for r in rows] == [
             ("dropped", "d1", 1000), ("dropped", "d2", 800), ("priced-later", "d2", 700), ("same", "d1", 900),
         ]
+
+
+SHOP_CONFIG = """
+ntfy: {topic: t}
+shops:
+  - {name: Good Shop, url: "https://good.example", collections: [bikes]}
+  - {name: Bad Shop, url: "https://bad.example", collections: [bikes]}
+  - {name: Off, url: "https://off.example", collections: [bikes], enabled: false}
+searches:
+  - {name: A, query: roubaix, sites: [shops], shop_sizes: [61], max_price: 3000}
+  - {name: B, query: roubaix, sites: [shops], shop_sizes: [58], max_price: 3000}
+"""
+
+
+def test_shops_are_fetched_once_and_blocked_one_by_one(world, monkeypatch):
+    fetched = []
+
+    def fake_fetch(shop, pause):
+        fetched.append(shop.name)
+        if shop.name == "Bad Shop":
+            raise BlockedError("429")
+        return [Product("7", "Roubaix SL8", "Turbo tires", [Offer("61", 2500.0, 3000.0, "https://good.example/7")])]
+
+    world.config.write_text(SHOP_CONFIG)
+    monkeypatch.setattr(cli, "fetch_products", fake_fetch)
+    world.run()
+    assert fetched == ["Good Shop", "Bad Shop"]  # two searches, one download each, and not the disabled one
+    assert world.sent == [("t", "deal-finder paused Bad Shop"), ("t", "$2,500 Roubaix SL8 (61)")][::-1]
+    assert world.rows("SELECT site, id, location FROM listings") == [("shops", "7-61", "Good Shop")]
+
+    world.run()
+    assert len(fetched) == 2  # checked recently
+    world.run("--site", "shops")
+    assert fetched[2:] == ["Good Shop"]  # asked for by name, but the blocked one stays paused

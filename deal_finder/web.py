@@ -84,6 +84,7 @@ def item_info(search: SearchConfig, rows) -> dict:
         "include_any": search.include_any, "exclude_any": search.exclude_any,
         "criteria": search.criteria.strip(),
         "craigslist_regions": search.craigslist_regions, "craigslist_category": search.craigslist_category,
+        "shop_sizes": search.shop_sizes,
         "typical": typical_price(rows, search),
     }
 
@@ -129,6 +130,7 @@ def overview(cfg: Config, store: Store) -> dict:
     return {
         "items": [item_info(s, by_item[s.name]) for s in cfg.searches],
         "listings": [summarize(r, searches.get(r["search"]), history[r["site"], r["id"]]) for r in rows],
+        "shops": [s.name for s in cfg.shops],
         "minScore": cfg.ntfy.min_score,
         "lastCheck": store.last_search(),
         "paused": {s: until.isoformat() for s, until in paused.items() if until > datetime.now(until.tzinfo)},

@@ -1,6 +1,6 @@
 # deal-finder: notes for Claude Code
 
-Personal tool that watches Craigslist and OfferUp for good used deals, has Claude
+Personal tool that watches Craigslist, OfferUp and bike shops for good deals, has Claude
 judge each new listing against the owner's criteria, and pushes the good ones to
 ntfy. One person, low volume, their own signed-in browser profile.
 
@@ -9,6 +9,7 @@ ntfy. One person, low volume, their own signed-in browser profile.
 - `deal_finder/cli.py`: commands `login`, `run`, `ui`, `schedule`, `snapshot`, `recent`, `test-notify`; the run loop
 - `deal_finder/browser.py`: Playwright persistent context on the dedicated profile (`.chrome-profile/`), page loading, pauses, block detection
 - `deal_finder/sites/`: one adapter per site (`search_urls`, `parse_results`, `detail_text`); registry in `sites/__init__.py`
+- `deal_finder/sites/shops.py`: shop stock over plain HTTP (Shopify `products.json`, plus Lebel's pages). Shops come from `shops` in `config.yaml`; each is blocked, paused and logged under its own name. `ShopStock` in `cli.py` downloads each at most once per run and every `shops_every_hours`
 - `deal_finder/evaluate.py`: keyword/price prefilter, Claude prompt and JSON parsing
 - `deal_finder/store.py`: SQLite (`listings`, `price_history`, `pending_alerts`, `events`); new / seen / price-drop logic and block cooldowns. A dry run works on `scratch_copy()`, never the real file
 - `deal_finder/notify.py`: ntfy JSON publish. Alerts are queued in `pending_alerts` first and removed once sent (`deliver`, `retry_alerts` in `cli.py`)
@@ -60,6 +61,9 @@ and `KNOWN_SITES` in `config.py`, add any per-site search fields to `SearchConfi
 parser tests. Check the site's terms first and tell the owner if it forbids automated access.
 Facebook Marketplace is intentionally not included: it ties activity to a real account and is
 quick to restrict it.
+
+A Shopify shop needs no code: add it under `shops` in `config.yaml`. The same goes for its terms: check
+them, tell the owner, and leave it `enabled: false` until the owner decides.
 
 ## Conventions
 

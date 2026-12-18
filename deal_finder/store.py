@@ -197,6 +197,13 @@ class Store:
         ).fetchone()
         return row is not None
 
+    def searched_within(self, site: str, hours: float) -> bool:
+        cutoff = (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat(timespec="seconds")
+        row = self.db.execute(
+            "SELECT 1 FROM events WHERE site=? AND kind='search' AND at >= ? LIMIT 1", (site, cutoff)
+        ).fetchone()
+        return row is not None
+
     def last_blocks(self) -> dict[str, str]:
         rows = self.db.execute("SELECT site, MAX(at) AS at FROM events WHERE kind='blocked' GROUP BY site")
         return {r["site"]: r["at"] for r in rows}

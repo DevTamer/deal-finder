@@ -14,10 +14,11 @@ from pathlib import Path
 
 from . import notify, schedule
 from .browser import get_page, load, open_browser, pause
-from .config import Config, ConfigError, SearchConfig, load_config
+from .config import Config, ConfigError, SearchConfig, ShopConfig, load_config
 from .evaluate import Evaluator, prefilter
 from .lock import Busy, hold_lock
 from .sites import SITES, BlockedError, Listing
+from .sites.shops import fetch_products, to_listing
 from .store import Store
 
 LOGIN_URLS = [
@@ -83,6 +84,21 @@ def fetch_search(page, cfg: Config, site, search: SearchConfig) -> list[Listing]
             l.search = search.name
             results.setdefault(l.id, l)
     return list(results.values())
+
+
+class ShopStock:
+    """What the shops have, downloaded at most once per run and only every shops_every_hours."""
+
+    def __init__(self, cfg: Config, store: Store, force: bool):
+        self.cfg = cfg
+        self.due = [s for s in cfg.shops if force or not store.searched_within(s.name, cfg.shops_every_hours)]
+        self.products: dict[str, list] = {}
+
+    def listings(self, shop: ShopConfig, search: SearchConfig) -> list[Listing]:
+        if shop.name not in self.products:
+            self.products[shop.name] = fetch_products(shop, lambda: pause(self.cfg.browser))
+        found = (to_listing(p, shop, search) for p in self.products[shop.name])
+        return [l for l in found if l]
 
 
 def handle_listing(l, seen, search, site, page, cfg, store, evaluator, budget, dry_run) -> str:
@@ -195,6 +211,9 @@ def cmd_run(cfg: Config, args) -> int:
     budget = Budget(cfg.max_detail_pages_per_run, cfg.claude.max_evaluations_per_run)
     blocked: set[str] = set()
     tally: dict[str, int] = {}
+    stock = ShopStock(cfg, store, force=bool(args.site and "shops" in args.site))
+    if len(stock.due) < len(cfg.shops) and any("shops" in s.sites for s in searches):
+        log(f"Shops checked in the last {cfg.shops_every_hours:g}h are skipped. Use --site shops to check now.")
     loads = 0
 
     with run_lock(cfg.base_dir), open_browser(cfg.browser) as ctx:
@@ -202,26 +221,31 @@ def cmd_run(cfg: Config, args) -> int:
             retry_alerts(cfg, store)
         page = get_page(ctx)
         for search in searches:
-            sites = [s for s in search.sites if not args.site or s in args.site]
-            for site_name in sites:
+            # A shop is blocked, paused and logged under its own name.
+            sources = [
+                source for s in search.sites if not args.site or s in args.site
+                for source in ([(shop.name, shop) for shop in stock.due] if s == "shops" else [(s, None)])
+            ]
+            for site_name, shop in sources:
                 if site_name in blocked:
                     continue
                 if store.in_cooldown(site_name, cfg.block_cooldown_hours):
                     log(f"{site_name}: in cooldown after a recent block, skipping")
                     blocked.add(site_name)
                     continue
-                site = SITES[site_name]
+                site = SITES["shops" if shop else site_name]
                 if loads:
                     pause(cfg.browser)
                 loads += 1
                 try:
-                    listings = fetch_search(page, cfg, site, search)
+                    listings = stock.listings(shop, search) if shop else fetch_search(page, cfg, site, search)
                     log(f"{site_name} / {search.name}: {len(listings)} listings")
                     store.log_event("search", site_name, search.name, str(len(listings)))
-                    if not listings:
+                    if not listings and not shop:
                         log(f"  0 results. If the site changed its markup, run: deal-finder snapshot --site {site_name}")
                     for l in listings:
                         seen = store.upsert(l)
+                        store.save_description(l)
                         outcome = handle_listing(
                             l, seen, search, site, page, cfg, store, evaluator, budget, args.dry_run
                         )
@@ -373,7 +397,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help=f"whole minutes, {schedule.MIN_MINUTES} or more, or off")
 
     s = sub.add_parser("snapshot", help="save a search page's HTML and screenshot for debugging")
-    s.add_argument("--site", required=True, choices=sorted(SITES))
+    s.add_argument("--site", required=True, choices=sorted(set(SITES) - {"shops"}))
     s.add_argument("--search", help="search name (default: first)")
 
     rc = sub.add_parser("recent", help="show recently seen listings")

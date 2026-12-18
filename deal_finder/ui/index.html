@@ -73,11 +73,13 @@
       <legend>Where to look</legend>
       <label class="check"><input type="checkbox" name="sites" value="craigslist"><span>Craigslist</span></label>
       <label class="check"><input type="checkbox" name="sites" value="offerup"><span>OfferUp, around the location saved in its profile</span></label>
+      <label id="shops-box" class="check"><input type="checkbox" name="sites" value="shops"><span></span></label>
     </fieldset>
     <div class="pair" id="craigslist-fields">
       <label>Craigslist regions<input name="craigslist_regions" autocomplete="off" placeholder="orangecounty, losangeles"></label>
       <label>Craigslist category<input name="craigslist_category" autocomplete="off"><span class="hint">bia is bicycles, sss is everything for sale</span></label>
     </div>
+    <label id="shops-fields">Sizes to look for in shops<input name="shop_sizes" autocomplete="off" placeholder="61"><span class="hint">Shops list every size of a bike together. Leave empty for any size.</span></label>
     <p id="cost" class="hint"></p>
     <p id="form-error" class="error" role="alert"></p>
     <div class="actions">

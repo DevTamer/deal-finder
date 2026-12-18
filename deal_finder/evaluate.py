@@ -17,6 +17,8 @@ Rules:
   and lower your confidence instead of guessing.
 - Estimate fair used value from typical resale prices for that model, year and condition.
 - Be strict about hard requirements in the criteria (for example frame size).
+- Some listings come from shops and can be new, demo or certified pre-owned. Say which, if the
+  listing does. Judge a used one against what a comparable new one costs today.
 
 Reply with one JSON object and nothing else:
 {
@@ -42,7 +44,8 @@ def prefilter(l: Listing, s: SearchConfig) -> tuple[bool, str]:
             return False, f"price {l.price:.0f} < min {s.min_price}"
         if s.max_price is not None and l.price > s.max_price:
             return False, f"price {l.price:.0f} > max {s.max_price}"
-    text = f"{l.title}\n{l.description}".lower()
+    # Shop text is marketing copy ("Turbo Pro tires", "parts"), so only the title counts there.
+    text = (l.title if l.site == "shops" else f"{l.title}\n{l.description}").lower()
     for term in s.exclude_any:
         if _contains(text, term):
             return False, f"excluded term: {term}"
@@ -86,7 +89,7 @@ class Evaluator:
     def evaluate(self, l: Listing, s: SearchConfig) -> dict:
         msg = self.client.messages.create(
             model=self.cfg.model,
-            max_tokens=600,
+            max_tokens=4000,  # covers thinking too, which current models do by default
             system=SYSTEM_PROMPT,
             messages=[{"role": "user", "content": build_user_prompt(l, s)}],
         )

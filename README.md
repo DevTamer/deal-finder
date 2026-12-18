@@ -1,6 +1,6 @@
 # deal-finder
 
-Watches Craigslist and OfferUp for listings that match your searches, has Claude
+Watches Craigslist, OfferUp and bike shops for listings that match your searches, has Claude
 judge fit and value, and sends the good ones to your phone through ntfy.
 
 It drives a real Google Chrome with a profile that belongs only to this tool. You
@@ -98,6 +98,20 @@ free-text `criteria` that Claude reads. Put hard requirements (frame size, brake
 condition) in `criteria`. Craigslist regions are subdomains (`orangecounty`,
 `losangeles`, `inlandempire`); category `bia` is bicycles, `sss` is everything.
 OfferUp uses the location saved in the profile.
+
+### Shops
+
+Put `shops` in a search's `sites` to look through the stock of the shops listed under `shops` in
+`config.yaml`. `shop_sizes: ["61"]` keeps only bikes with that size in stock; a bike that comes in
+many sizes and colors is one listing, at its cheapest match. Excluded words are checked against
+the title only, because shop descriptions are full of marketing text.
+
+Shops are checked every `shops_every_hours` (6), not on every run; `run --site shops` checks them
+now. Each shop has `enabled: false` until you turn it on. Four of the five in the example forbid
+automated access in their terms, so read those first.
+
+There is no Google search: Google closed its search API to new users and shuts it down on
+January 1, 2027, and this tool does not scrape Google's result pages.
 
 ## Things to know
 

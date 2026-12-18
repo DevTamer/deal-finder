@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
 
-KNOWN_SITES = {"craigslist", "offerup"}
+KNOWN_SITES = {"craigslist", "offerup", "shops"}
+SHOP_FEEDS = {"shopify", "lebel"}
 
 
 class ConfigError(ValueError):
@@ -43,6 +45,15 @@ class ClaudeConfig:
 
 
 @dataclass
+class ShopConfig:
+    name: str
+    url: str
+    collections: list[str]
+    location: str = ""
+    feed: str = "shopify"
+
+
+@dataclass
 class SearchConfig:
     name: str
     query: str
@@ -55,6 +66,7 @@ class SearchConfig:
     craigslist_regions: list[str] = field(default_factory=lambda: ["losangeles"])
     craigslist_category: str = "sss"
     offerup_params: dict[str, str] = field(default_factory=dict)
+    shop_sizes: list[str] = field(default_factory=list)
     fetch_details: bool = True
 
 
@@ -70,6 +82,8 @@ class Config:
     max_detail_pages_per_run: int = 8
     block_cooldown_hours: float = 12.0
     ui_allowed_hosts: list[str] = field(default_factory=list)
+    shops: list[ShopConfig] = field(default_factory=list)  # only the enabled ones
+    shops_every_hours: float = 6.0
 
 
 def load_dotenv(path: Path) -> None:
@@ -119,8 +133,26 @@ def parse_search(raw: dict) -> SearchConfig:
         craigslist_regions=_as_list(raw.get("craigslist_regions") or ["losangeles"]),
         craigslist_category=str(raw.get("craigslist_category") or "sss"),
         offerup_params={str(k): str(v) for k, v in (raw.get("offerup_params") or {}).items()},
+        shop_sizes=_as_list(raw.get("shop_sizes")),
         fetch_details=bool(raw.get("fetch_details", True)),
     )
+
+
+def parse_shop(raw: dict) -> ShopConfig:
+    shop = ShopConfig(
+        name=str(raw.get("name") or ""),
+        url=str(raw.get("url") or "").rstrip("/"),
+        collections=_as_list(raw.get("collections")),
+        location=str(raw.get("location") or ""),
+        feed=str(raw.get("feed", "shopify")),
+    )
+    if not shop.name or shop.name in KNOWN_SITES or not re.fullmatch(r"https://[a-z0-9.-]+", shop.url):
+        raise ConfigError(f"Each shop needs a name and an address like https://shop.com: {raw!r}")
+    if not shop.collections or not all(re.fullmatch(r"[a-z0-9-]+", c) for c in shop.collections):
+        raise ConfigError(f"Shop {shop.name!r} needs collections, as they appear in its addresses")
+    if shop.feed not in SHOP_FEEDS:
+        raise ConfigError(f"Shop {shop.name!r} has an unknown feed: {shop.feed!r}")
+    return shop
 
 
 def load_config(path: str | Path) -> Config:
@@ -171,6 +203,9 @@ def load_config(path: str | Path) -> Config:
     names = [s.name for s in searches]
     if len(names) != len(set(names)):
         raise ConfigError("Search names must be unique")
+    shops = [parse_shop(s) for s in (raw.get("shops") or []) if s.get("enabled", True)]
+    if len({s.name for s in shops}) != len(shops):
+        raise ConfigError("Shop names must be unique")
 
     return Config(
         path=path,
@@ -182,5 +217,7 @@ def load_config(path: str | Path) -> Config:
         database=_resolve(base, raw.get("database", "deals.db")),
         max_detail_pages_per_run=int(raw.get("max_detail_pages_per_run", 8)),
         block_cooldown_hours=float(raw.get("block_cooldown_hours", 12)),
+        shops=shops,
+        shops_every_hours=float(raw.get("shops_every_hours", 6)),
         ui_allowed_hosts=[h.lower() for h in _as_list((raw.get("ui") or {}).get("allowed_hosts"))],
     )

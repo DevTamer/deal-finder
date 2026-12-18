@@ -31,6 +31,39 @@ database: deals.db
 max_detail_pages_per_run: 8      # listing pages opened per run to read descriptions (size, components)
 block_cooldown_hours: 12         # after a CAPTCHA/block page, leave that site alone this long
 
+# Shops to look in for searches with "shops" in their sites. Plain requests, no browser.
+# `collections` are the names in the shop's own addresses: shop.com/collections/<name>.
+# Any Shopify shop works (try shop.com/products.json). Incycle's terms had no rule against
+# automated access in December 2026. The terms of the other four forbid it, so they are off:
+# read them and decide for yourself before you set enabled: true.
+shops_every_hours: 6             # shop stock changes slowly, so not on every run
+shops:
+  - name: Incycle
+    url: https://www.incycle.com
+    collections: [specialized-roubaix, pre-owned-bikes]
+    location: Southern California
+  - name: OC Cyclery
+    url: https://occyclery.com
+    collections: [road-bikes]
+    location: Huntington Beach
+    enabled: false
+  - name: Lebel Bicycles         # certified pre-owned
+    url: https://lebelbicycles.com
+    collections: [road-bikes]
+    location: San Juan Capistrano
+    feed: lebel
+    enabled: false
+  - name: Bicycle Warehouse
+    url: https://bicyclewarehouse.com
+    collections: [road-bikes]
+    location: San Diego
+    enabled: false
+  - name: The Pro's Closet       # used bikes, ships
+    url: https://www.theproscloset.com
+    collections: [specialized-roubaix]
+    location: online
+    enabled: false
+
 searches:
   - name: Roubaix
     query: roubaix
