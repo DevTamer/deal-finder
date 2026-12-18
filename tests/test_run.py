@@ -1,0 +1,213 @@
+"""Whole runs through cli.main, with the browser, Claude and ntfy faked."""
+
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from deal_finder import cli
+from deal_finder.sites.base import BlockedError, Listing
+from deal_finder.store import Store
+
+
+class FakeSite:
+    name = "craigslist"
+
+    def __init__(self):
+        self.price = 1500.0
+
+    def search_urls(self, search):
+        return ["https://x/search"]
+
+    def parse_results(self, html, page_url):
+        return [Listing("craigslist", "1", "https://x/1.html", "Roubaix 58", self.price)]
+
+    def detail_text(self, page):
+        return "58cm, 105, disc"
+
+
+class NoReply(Exception):
+    """Like httpx.ConnectError: no response attribute."""
+
+
+class Rejected(Exception):
+    """Like httpx.HTTPStatusError: the server answered."""
+
+    response = object()
+
+
+class World:
+    """What a run sees outside the process, and what it did."""
+
+    def __init__(self, path):
+        self.config = path / "config.yaml"
+        self.db_path = path / "deals.db"
+        self.site = FakeSite()
+        self.score = 9
+        self.blocked = False
+        self.ntfy_error = None
+        self.attempts = 0
+        self.sent = []
+
+    def run(self, *flags):
+        assert cli.main(["--config", str(self.config), "run", *flags]) == 0
+
+    def rows(self, sql):
+        db = sqlite3.connect(self.db_path)
+        try:
+            return db.execute(sql).fetchall()
+        finally:
+            db.close()
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    w = World(tmp_path)
+    w.config.write_text(
+        "ntfy: {topic: t}\nsearches:\n"
+        "  - {name: Roubaix, query: roubaix, sites: [craigslist], min_price: 500, max_price: 2000}\n"
+    )
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+
+    @contextmanager
+    def fake_browser(cfg, headless=None):
+        yield None
+
+    def fake_load(page, url, cfg, scroll_steps=3):
+        if w.blocked:
+            raise BlockedError("captcha")
+        return ""
+
+    class FakeEvaluator:
+        def __init__(self, cfg):
+            pass
+
+        def evaluate(self, l, s):
+            return {"score": w.score, "is_match": True, "verdict": "good deal"}
+
+    def fake_send(cfg, payload):
+        w.attempts += 1
+        if w.ntfy_error:
+            raise w.ntfy_error
+        w.sent.append((payload["topic"], payload["title"]))
+
+    monkeypatch.setattr(cli, "open_browser", fake_browser)
+    monkeypatch.setattr(cli, "get_page", lambda ctx: None)
+    monkeypatch.setattr(cli, "load", fake_load)
+    monkeypatch.setattr(cli, "pause", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "Evaluator", FakeEvaluator)
+    monkeypatch.setattr(cli.notify, "send", fake_send)
+    monkeypatch.setitem(cli.SITES, "craigslist", w.site)
+    return w
+
+
+NEW = ("t", "$1,500 Roubaix 58")
+DROP = ("t", "Price drop $1,500 to $1,000: Roubaix 58")
+
+
+def test_dry_run_does_not_use_up_a_new_listing(world):
+    world.run("--dry-run")
+    assert world.sent == []
+    assert world.rows("SELECT * FROM listings") == []
+    world.run()
+    world.run()
+    assert world.sent == [NEW]
+
+
+def test_dry_run_does_not_use_up_a_price_drop(world):
+    world.run()
+    world.site.price = 1000.0
+    world.run("--dry-run")
+    assert world.sent == [NEW]
+    world.run()
+    assert world.sent == [NEW, DROP]
+
+
+def test_block_in_dry_run_still_starts_cooldown(world):
+    world.blocked = True
+    world.run("--dry-run")
+    assert world.sent == []
+    world.blocked = False
+    world.run()
+    assert world.sent == []  # site skipped
+    assert world.rows("SELECT kind FROM events") == [("blocked",)]
+
+
+def test_failed_alerts_are_retried_once_ntfy_is_back(world):
+    world.ntfy_error = NoReply("down")
+    world.run()
+    world.site.price = 1000.0
+    world.run()
+    assert world.sent == []
+    world.run("--dry-run")  # must not send or drop the queue
+    world.ntfy_error = None
+    world.run()
+    world.run()
+    assert world.sent == [NEW, DROP]
+    assert world.rows("SELECT * FROM pending_alerts") == []
+
+
+def test_retry_stops_early_only_when_the_server_is_unreachable(world):
+    store = Store(world.db_path)
+    for title in ("a", "b", "c"):
+        store.queue_alert({"topic": "old", "title": title})
+    store.close()
+    world.score = 1  # this run adds no alert of its own
+
+    world.ntfy_error = NoReply("down")
+    world.run()
+    assert world.attempts == 1
+    world.ntfy_error = Rejected("400")
+    world.run()
+    assert world.attempts == 1 + 3
+    world.ntfy_error = None
+    world.run()
+    assert world.sent == [("t", "a"), ("t", "b"), ("t", "c")]  # current topic, oldest first
+
+
+def test_stale_alerts_are_dropped(world, capsys):
+    store = Store(world.db_path)
+    store.queue_alert({"topic": "t", "title": "old bike"})
+    old = (datetime.now(timezone.utc) - timedelta(days=4)).isoformat(timespec="seconds")
+    store.db.execute("UPDATE pending_alerts SET at=?", (old,))
+    store.db.commit()
+    store.close()
+    world.score = 1
+    world.run()
+    assert world.sent == []
+    assert world.rows("SELECT * FROM pending_alerts") == []
+    assert "giving up" in capsys.readouterr().out
+
+
+def test_run_records_price_changes_and_description(world):
+    for price in (1500.0, 1500.0, 1000.0, None, 1000.0, 1200.0):
+        world.site.price = price
+        world.run()
+    assert world.rows("SELECT site, listing_id, price FROM price_history ORDER BY id") == [
+        ("craigslist", "1", 1500.0), ("craigslist", "1", 1000.0), ("craigslist", "1", 1200.0),
+    ]
+    assert world.rows("SELECT description FROM listings") == [("58cm, 105, disc",)]
+
+
+def test_old_database_is_upgraded_once(tmp_path):
+    path = tmp_path / "old.db"
+    db = sqlite3.connect(path)
+    db.execute(
+        """CREATE TABLE listings (site TEXT NOT NULL, id TEXT NOT NULL, search TEXT, url TEXT, title TEXT,
+           location TEXT, price REAL, first_price REAL, first_seen TEXT, last_seen TEXT, evaluated_at TEXT,
+           score REAL, verdict TEXT, evaluation TEXT, notified_at TEXT, PRIMARY KEY (site, id))"""
+    )
+    db.executemany(
+        "INSERT INTO listings (site, id, price, first_price, first_seen, last_seen) VALUES ('craigslist',?,?,?,'d1','d2')",
+        [("same", 900, 900), ("dropped", 800, 1000), ("unpriced", None, None), ("priced-later", 700, None)],
+    )
+    db.commit()
+    db.close()
+    for _ in range(2):
+        s = Store(path)
+        rows = s.db.execute("SELECT listing_id, at, price FROM price_history ORDER BY listing_id, id").fetchall()
+        s.close()
+        assert [tuple(r) for r in rows] == [
+            ("dropped", "d1", 1000), ("dropped", "d2", 800), ("priced-later", "d2", 700), ("same", "d1", 900),
+        ]

@@ -1,20 +1,22 @@
-"""Command line entry point: deal-finder {login,run,snapshot,recent,test-notify}."""
+"""Command line entry point: deal-finder {login,run,ui,schedule,snapshot,recent,test-notify}."""
 
 from __future__ import annotations
 
 import argparse
-import fcntl
+import json
 import random
 import sys
 import time
+import webbrowser
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import notify
+from . import notify, schedule
 from .browser import get_page, load, open_browser, pause
 from .config import Config, ConfigError, SearchConfig, load_config
 from .evaluate import Evaluator, prefilter
+from .lock import Busy, hold_lock
 from .sites import SITES, BlockedError, Listing
 from .store import Store
 
@@ -22,6 +24,8 @@ LOGIN_URLS = [
     "https://accounts.craigslist.org/login",
     "https://offerup.com/",
 ]
+
+ALERT_MAX_AGE = timedelta(days=3)  # stop retrying an unsent alert after this; the deal is stale
 
 
 def log(msg: str) -> None:
@@ -31,19 +35,12 @@ def log(msg: str) -> None:
 @contextmanager
 def run_lock(base: Path):
     """Only one process may use the Chrome profile at a time."""
-    lock_path = base / ".deal-finder.lock"
-    fh = open(lock_path, "w")
     try:
-        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        fh.close()
+        with hold_lock(base):
+            yield
+    except Busy:
         log("Another deal-finder process is running (or the login window is open). Exiting.")
         sys.exit(0)
-    try:
-        yield
-    finally:
-        fcntl.flock(fh, fcntl.LOCK_UN)
-        fh.close()
 
 
 # --------------------------------------------------------------------------- login
@@ -96,7 +93,7 @@ def handle_listing(l, seen, search, site, page, cfg, store, evaluator, budget, d
         if l.price is not None and search.max_price is not None and l.price > search.max_price:
             return "drop-above-max"
         payload = notify.deal_payload(cfg.ntfy.topic, l, None, "price_drop", seen.old_price)
-        deliver(cfg, payload, dry_run)
+        deliver(cfg, store, payload, dry_run)
         return "notified-drop"
 
     if seen.evaluated and seen.status != "price_drop":
@@ -110,6 +107,7 @@ def handle_listing(l, seen, search, site, page, cfg, store, evaluator, budget, d
         pause(cfg.browser, scale=0.6)
         load(page, l.url, cfg.browser, scroll_steps=1)
         l.description = site.detail_text(page)
+        store.save_description(l)
         budget.details -= 1
         ok, why = prefilter(l, search)  # description may reveal an exclude term
         if not ok:
@@ -131,21 +129,44 @@ def handle_listing(l, seen, search, site, page, cfg, store, evaluator, budget, d
     score = evaluation.get("score", 0) if evaluation else None
     if evaluation is None or score >= cfg.ntfy.min_score:
         payload = notify.deal_payload(cfg.ntfy.topic, l, evaluation, seen.status, seen.old_price)
-        deliver(cfg, payload, dry_run)
+        deliver(cfg, store, payload, dry_run)
         store.mark_notified(l)
         return "notified"
     return "below-threshold"
 
 
-def deliver(cfg: Config, payload: dict, dry_run: bool) -> None:
+def deliver(cfg: Config, store: Store, payload: dict, dry_run: bool) -> None:
+    """Queue the alert, then try to send it. If that fails, the next run retries it."""
     if dry_run:
         log(f"  [dry-run] {payload['title']}\n    " + payload["message"].replace("\n", "\n    "))
         return
+    send_queued(cfg, store, store.queue_alert(payload), payload)
+
+
+def send_queued(cfg: Config, store: Store, alert_id: int, payload: dict) -> bool:
+    """Returns False if the ntfy server gave no answer at all, so trying more alerts is pointless."""
     try:
         notify.send(cfg.ntfy, payload)
-        log(f"  notified: {payload['title']}")
     except Exception as e:
-        log(f"  ntfy failed: {e}")
+        log(f"  ntfy failed, will retry next run: {e}")
+        return getattr(e, "response", None) is not None
+    store.remove_alert(alert_id)
+    log(f"  notified: {payload['title']}")
+    return True
+
+
+def retry_alerts(cfg: Config, store: Store) -> None:
+    """Send alerts that earlier runs could not deliver."""
+    cutoff = (datetime.now(timezone.utc) - ALERT_MAX_AGE).isoformat(timespec="seconds")
+    reachable = True
+    for row in store.pending_alerts():
+        payload = json.loads(row["payload"])
+        if row["at"] < cutoff:
+            log(f"  giving up on an alert unsent since {row['at']}: {payload['title']}")
+            store.remove_alert(row["id"])
+        elif reachable:
+            payload["topic"] = cfg.ntfy.topic  # may have been fixed in config.yaml since
+            reachable = send_queued(cfg, store, row["id"], payload)
 
 
 def cmd_run(cfg: Config, args) -> int:
@@ -166,13 +187,17 @@ def cmd_run(cfg: Config, args) -> int:
         else:
             log("ANTHROPIC_API_KEY not set; notifying on keyword/price matches only.")
 
-    store = Store(cfg.database)
+    db = Store(cfg.database)
+    # A dry run must not use up listings or price drops that a real run should alert on.
+    store = db.scratch_copy() if args.dry_run else db
     budget = Budget(cfg.max_detail_pages_per_run, cfg.claude.max_evaluations_per_run)
     blocked: set[str] = set()
     tally: dict[str, int] = {}
     loads = 0
 
     with run_lock(cfg.base_dir), open_browser(cfg.browser) as ctx:
+        if not args.dry_run:
+            retry_alerts(cfg, store)
         page = get_page(ctx)
         for search in searches:
             sites = [s for s in search.sites if not args.site or s in args.site]
@@ -201,10 +226,12 @@ def cmd_run(cfg: Config, args) -> int:
                         tally[outcome] = tally.get(outcome, 0) + 1
                 except BlockedError as e:
                     blocked.add(site_name)
-                    store.log_event("blocked", site_name, search.name, str(e))
+                    # Always the real database: a block seen in a dry run still needs the cooldown.
+                    db.log_event("blocked", site_name, search.name, str(e))
                     log(f"BLOCKED: {e}")
                     deliver(
                         cfg,
+                        store,
                         notify.alert_payload(
                             cfg.ntfy.topic,
                             f"deal-finder paused {site_name}",
@@ -219,6 +246,7 @@ def cmd_run(cfg: Config, args) -> int:
                     log(f"ERROR {site_name} / {search.name}: {e!r}")
 
     store.close()
+    db.close()
     summary = ", ".join(f"{k}={v}" for k, v in sorted(tally.items())) or "nothing new"
     log(f"Done. {summary}. Detail pages left {budget.details}, evaluations left {budget.evals}.")
     return 0
@@ -251,6 +279,46 @@ def cmd_snapshot(cfg: Config, args) -> int:
     print(f"Parser found {len(listings)} listings")
     for l in listings[:10]:
         print(f"  {l.price!s:>8}  {l.title[:70]}  ({l.location})  {l.url}")
+    return 0
+
+
+# --------------------------------------------------------------------------- ui and schedule
+
+def cmd_ui(cfg: Config, args) -> int:
+    from .web import make_server
+
+    try:
+        server = make_server(cfg.path, args.port)
+    except OSError as e:
+        print(f"Could not use port {args.port} ({e.strerror}). Is the page already open? "
+              f"Try http://127.0.0.1:{args.port} or pass --port.", file=sys.stderr)
+        return 1
+    url = f"http://127.0.0.1:{server.server_address[1]}"
+    print(f"deal-finder is at {url} (Ctrl-C to stop)", flush=True)
+    if not args.no_open:
+        webbrowser.open(url)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+def interval(text: str) -> int | str:
+    return text if text == "off" else int(text)
+
+
+def cmd_schedule(cfg: Config, args) -> int:
+    if args.every is not None:
+        try:
+            schedule.set_minutes(None if args.every == "off" else args.every, cfg.base_dir)
+        except schedule.ScheduleError as e:
+            print(e, file=sys.stderr)
+            return 1
+    minutes = schedule.current_minutes()
+    print(f"Runs every {minutes} minutes." if minutes else "Not scheduled.")
     return 0
 
 
@@ -290,9 +358,17 @@ def build_parser() -> argparse.ArgumentParser:
     r = sub.add_parser("run", help="run all searches once")
     r.add_argument("--search", action="append", help="only this search name (repeatable)")
     r.add_argument("--site", action="append", choices=sorted(SITES), help="only this site (repeatable)")
-    r.add_argument("--dry-run", action="store_true", help="print notifications instead of sending")
+    r.add_argument("--dry-run", action="store_true", help="print notifications instead of sending; saves nothing")
     r.add_argument("--no-claude", action="store_true", help="skip Claude evaluation")
     r.add_argument("--jitter", type=float, default=0, help="sleep up to N seconds before starting")
+
+    u = sub.add_parser("ui", help="browse listings in a local web page")
+    u.add_argument("--port", type=int, default=8765)
+    u.add_argument("--no-open", action="store_true", help="do not open the browser")
+
+    sc = sub.add_parser("schedule", help="show or change how often it runs")
+    sc.add_argument("every", nargs="?", type=interval, metavar="MINUTES|off",
+                    help=f"whole minutes, {schedule.MIN_MINUTES} or more, or off")
 
     s = sub.add_parser("snapshot", help="save a search page's HTML and screenshot for debugging")
     s.add_argument("--site", required=True, choices=sorted(SITES))
@@ -316,6 +392,8 @@ def main(argv: list[str] | None = None) -> int:
     handlers = {
         "login": cmd_login,
         "run": cmd_run,
+        "ui": cmd_ui,
+        "schedule": cmd_schedule,
         "snapshot": cmd_snapshot,
         "recent": cmd_recent,
         "test-notify": cmd_test_notify,

@@ -85,7 +85,7 @@ def test_craigslist_urls():
         "min_price": 500, "max_price": 2000,
     })
     urls = Craigslist().search_urls(s)
-    assert urls[0] == "https://orangecounty.craigslist.org/search/bia?query=roubaix&sort=date&min_price=500&max_price=2000"
+    assert urls[0] == "https://orangecounty.craigslist.org/search/bia?query=roubaix&sort=date"  # price limits are checked locally
     assert urls[1].startswith("https://losangeles.craigslist.org/")
 
 

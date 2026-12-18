@@ -60,6 +60,7 @@ class SearchConfig:
 
 @dataclass
 class Config:
+    path: Path
     base_dir: Path
     browser: BrowserConfig
     ntfy: NtfyConfig
@@ -129,7 +130,10 @@ def load_config(path: str | Path) -> Config:
         )
     base = path.parent
     load_dotenv(base / ".env")
-    raw = yaml.safe_load(path.read_text()) or {}
+    try:
+        raw = yaml.safe_load(path.read_text()) or {}
+    except yaml.YAMLError as e:
+        raise ConfigError(f"config.yaml is not valid YAML: {e}") from None
 
     b = raw.get("browser") or {}
     browser = BrowserConfig(
@@ -168,6 +172,7 @@ def load_config(path: str | Path) -> Config:
         raise ConfigError("Search names must be unique")
 
     return Config(
+        path=path,
         base_dir=base,
         browser=browser,
         ntfy=ntfy,

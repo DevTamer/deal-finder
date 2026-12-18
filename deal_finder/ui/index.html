@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>deal-finder</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='7' y='1' width='2' height='14' rx='1' fill='%2394a1ad'/%3E%3Crect x='1' y='5' width='7' height='6' rx='2' fill='%23257de0'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" type="module"></script>
+</head>
+<body>
+<header class="top">
+  <h1>deal-finder</h1>
+  <p id="last-check" class="muted"></p>
+  <label class="schedule">Check for deals
+    <select id="schedule"></select>
+  </label>
+</header>
+<div id="notices"></div>
+
+<section class="filters" aria-label="Filters">
+  <div id="states" class="segments" role="group" aria-label="Status"></div>
+  <input id="text" type="search" placeholder="Search titles and places" aria-label="Search titles and places">
+  <select id="site" aria-label="Site"></select>
+  <select id="sort" aria-label="Sort by">
+    <option value="newest">Newest first</option>
+    <option value="score">Best score</option>
+    <option value="under">Furthest under fair price</option>
+    <option value="price">Lowest price</option>
+    <option value="drop">Biggest price drop</option>
+  </select>
+</section>
+
+<main>
+  <nav class="items" aria-label="Items you track">
+    <div class="items-head"><h2>Items</h2><button id="add" class="quiet" type="button">Add item</button></div>
+    <ul id="items"></ul>
+  </nav>
+  <section class="list" aria-label="Listings">
+    <div class="columns" aria-hidden="true">
+      <span>Score</span><span>Listing</span>
+      <span class="scale"><span>cheaper</span><b>fair</b><span>pricier</span></span>
+      <span class="end">Asking</span>
+    </div>
+    <div id="rows"></div>
+    <button id="more" class="quiet" hidden></button>
+    <div id="empty" class="empty" hidden></div>
+  </section>
+  <article id="detail" aria-live="polite" tabindex="-1"></article>
+</main>
+<footer id="foot" class="muted"></footer>
+
+<dialog id="editor" aria-labelledby="editor-title">
+  <form id="form" method="dialog" novalidate>
+    <h2 id="editor-title"></h2>
+    <div class="pair">
+      <label>Name<input name="name" autocomplete="off"></label>
+      <label>Search words<input name="query" autocomplete="off" placeholder="trek domane"></label>
+    </div>
+    <div class="pair">
+      <label>Lowest price<input name="min_price" inputmode="decimal" placeholder="Any"></label>
+      <label>Highest price<input name="max_price" inputmode="decimal" placeholder="Any"></label>
+    </div>
+    <p class="hint">You only get alerts inside this range. Prices outside it still count towards the typical price.</p>
+    <label>What you are looking for
+      <textarea name="criteria" rows="6" placeholder="Size, condition, must-haves. Claude scores each listing against this."></textarea>
+    </label>
+    <label id="share" class="check" hidden><input type="checkbox" name="share"><span></span></label>
+    <label>Skip listings with any of these words<input name="exclude_any" autocomplete="off" placeholder="wanted, parts, frame only"></label>
+    <label>Only listings with at least one of these words<input name="include_any" autocomplete="off" placeholder="Optional"></label>
+    <fieldset>
+      <legend>Where to look</legend>
+      <label class="check"><input type="checkbox" name="sites" value="craigslist"><span>Craigslist</span></label>
+      <label class="check"><input type="checkbox" name="sites" value="offerup"><span>OfferUp, around the location saved in its profile</span></label>
+    </fieldset>
+    <div class="pair" id="craigslist-fields">
+      <label>Craigslist regions<input name="craigslist_regions" autocomplete="off" placeholder="orangecounty, losangeles"></label>
+      <label>Craigslist category<input name="craigslist_category" autocomplete="off"><span class="hint">bia is bicycles, sss is everything for sale</span></label>
+    </div>
+    <p id="cost" class="hint"></p>
+    <p id="form-error" class="error" role="alert"></p>
+    <div class="actions">
+      <button id="remove" class="quiet" type="button">Remove item</button>
+      <button id="cancel" class="quiet" type="button">Cancel</button>
+      <button id="save" class="solid" type="submit">Save</button>
+    </div>
+  </form>
+</dialog>
+<div id="toast" role="status"></div>
+</body>
+</html>

@@ -26,5 +26,6 @@ Next:
   2. .venv/bin/deal-finder test-notify
   3. .venv/bin/deal-finder login          # sign in, set OfferUp location
   4. .venv/bin/deal-finder run --dry-run
-  5. scripts/install_launchd.sh 30        # on ONE Mac only
+  5. .venv/bin/deal-finder schedule 60    # on ONE Mac only; any number from 15 up
+  6. .venv/bin/deal-finder ui             # browse listings
 EOF

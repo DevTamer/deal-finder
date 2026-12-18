@@ -1,7 +1,8 @@
 """Craigslist adapter.
 
 Search URL: https://{region}.craigslist.org/search/{category}?query=...&sort=date
-Category "bia" is bicycles, "sss" is all for-sale.
+Category "bia" is bicycles, "sss" is all for-sale. Price limits are not sent: they are checked
+locally, so the price history also covers listings outside the range.
 
 The search page has two shapes:
   * static fallback markup: li.cl-static-search-result > a > .title / .price / .location
@@ -57,12 +58,7 @@ class Craigslist:
     name = "craigslist"
 
     def search_urls(self, search) -> list[str]:
-        params = {"query": search.query, "sort": "date"}
-        if search.min_price is not None:
-            params["min_price"] = int(search.min_price)
-        if search.max_price is not None:
-            params["max_price"] = int(search.max_price)
-        qs = urlencode(params)
+        qs = urlencode({"query": search.query, "sort": "date"})
         return [
             f"https://{region}.craigslist.org/search/{search.craigslist_category}?{qs}"
             for region in search.craigslist_regions

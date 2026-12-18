@@ -18,8 +18,13 @@ pushes back, the tool backs off for 12 hours and tells you.
 4. Claude scores the listing 0 to 10 against your `criteria` and estimates a fair price.
 5. Score at or above `ntfy.min_score` sends a notification with a tap-to-open link.
    Listings you were notified about send another alert when the price drops.
+   If ntfy cannot be reached, the alert is kept and the next run tries again, for up to 3 days.
 
 Anything over the per-run caps waits for the next run.
+
+Every price change is kept in `deals.db` (table `price_history`), along with the text of each
+listing page that was opened. Nothing uses the history for scoring yet; it is there so that
+good prices can later be judged against what you have actually seen.
 
 ## Setup (each Mac)
 
@@ -39,9 +44,11 @@ Then:
 4. `.venv/bin/deal-finder login`. A Chrome window opens on the tool's own profile.
    Sign in to OfferUp, set your location and radius, accept cookie banners, press Enter.
    Craigslist sign-in is optional.
-5. `.venv/bin/deal-finder run --dry-run` prints what it would send.
-6. `scripts/install_launchd.sh 30` runs it every 30 minutes (plus up to 5 minutes of jitter)
-   while you are logged in. `scripts/install_launchd.sh --uninstall` removes it.
+5. `.venv/bin/deal-finder run --dry-run` prints what it would send. It saves nothing, so the
+   next real run scores the same listings again and alerts you.
+6. `.venv/bin/deal-finder schedule 60` runs it every 60 minutes (plus up to 5 minutes of jitter)
+   while you are logged in. Any whole number from 15 up works. `schedule off` stops it.
+7. `.venv/bin/deal-finder ui` opens a page for browsing listings. You can change the schedule there too.
 
 Schedule it on one Mac only. Each Mac has its own profile and database, so two
 schedulers means duplicate alerts and double the traffic. The other Mac can still
@@ -53,6 +60,8 @@ run it by hand.
 | --- | --- |
 | `deal-finder login` | Open the dedicated profile to sign in and set location |
 | `deal-finder run` | Run every search once (`--search NAME`, `--site offerup`, `--dry-run`, `--no-claude`) |
+| `deal-finder ui` | Browse listings in a local web page (`--port 8765`, `--no-open`) |
+| `deal-finder schedule` | Show how often it runs; `schedule 60` or `schedule off` changes it |
 | `deal-finder recent` | List recently seen listings (`--min-score 7`, `--limit 50`) |
 | `deal-finder snapshot --site craigslist` | Save the search page HTML and a screenshot to `snapshots/` |
 | `deal-finder test-notify` | Send a test notification |
@@ -60,6 +69,15 @@ run it by hand.
 Logs from scheduled runs go to `logs/deal-finder.log`.
 
 ## Searches
+
+The page (`deal-finder ui`) lists them as items. You can add, edit, rename and remove them there;
+it writes to `config.yaml` and keeps your comments. Editing the file by hand works just as well.
+
+For each item the page shows a typical asking price: the median over every listing seen for it,
+each counted once at its latest price. Listings with an excluded word are left out. Listings
+outside your price range are included, which is why the range is not sent to Craigslist but
+checked locally. These are asking prices, for all sizes and versions together, and Claude does
+not use them for scoring.
 
 Each entry in `searches` has a `query`, `sites`, a price range, `exclude_any` words and
 free-text `criteria` that Claude reads. Put hard requirements (frame size, brakes,

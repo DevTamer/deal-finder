@@ -1,4 +1,4 @@
-"""SQLite state: which listings we've seen, price history, evaluations, blocks."""
+"""SQLite state: which listings we've seen, price history, evaluations, blocks, unsent alerts."""
 
 from __future__ import annotations
 
@@ -26,8 +26,21 @@ CREATE TABLE IF NOT EXISTS listings (
     score        REAL,
     verdict      TEXT,
     evaluation   TEXT,
-    notified_at  TEXT,
+    notified_at  TEXT,       -- alert sent, or queued in pending_alerts
+    description  TEXT,
     PRIMARY KEY (site, id)
+);
+CREATE TABLE IF NOT EXISTS price_history (   -- one row per price change, never updated
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    site       TEXT NOT NULL,
+    listing_id TEXT NOT NULL,
+    at         TEXT NOT NULL,
+    price      REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pending_alerts (  -- removed once ntfy accepts the alert
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    at      TEXT NOT NULL,
+    payload TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS events (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -59,6 +72,32 @@ class Store:
         self.db = sqlite3.connect(self.path)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        self._upgrade()
+
+    def _upgrade(self) -> None:
+        """Bring a database made before price_history existed up to date."""
+        columns = {r["name"] for r in self.db.execute("PRAGMA table_info(listings)")}
+        if "description" in columns:
+            return
+        with self.db:
+            self.db.execute("BEGIN")
+            self.db.execute("ALTER TABLE listings ADD COLUMN description TEXT")
+            # The old schema kept only the first and latest price, so those are all we can recover.
+            self.db.execute(
+                """INSERT INTO price_history (site, listing_id, at, price)
+                   SELECT site, id, first_seen, first_price FROM listings WHERE first_price IS NOT NULL"""
+            )
+            self.db.execute(
+                """INSERT INTO price_history (site, listing_id, at, price)
+                   SELECT site, id, last_seen, price FROM listings
+                   WHERE price IS NOT NULL AND price IS NOT first_price"""
+            )
+
+    def scratch_copy(self) -> Store:
+        """In-memory copy for dry runs: same contents, but nothing written to it is kept."""
+        copy = Store(":memory:")
+        self.db.backup(copy.db)
+        return copy
 
     def close(self) -> None:
         self.db.close()
@@ -76,6 +115,7 @@ class Store:
                    VALUES (?,?,?,?,?,?,?,?,?,?)""",
                 (l.site, l.id, l.search, l.url, l.title, l.location, l.price, l.price, ts, ts),
             )
+            self._record_price(l, ts)
             self.db.commit()
             return SeenResult("new", None, False, None, False)
 
@@ -85,6 +125,8 @@ class Store:
             "UPDATE listings SET last_seen=?, price=?, title=?, url=?, location=? WHERE site=? AND id=?",
             (ts, l.price if l.price is not None else old, l.title, l.url, l.location, l.site, l.id),
         )
+        if l.price != old:
+            self._record_price(l, ts)
         self.db.commit()
         return SeenResult(
             "price_drop" if dropped else "seen",
@@ -93,6 +135,21 @@ class Store:
             row["score"],
             row["notified_at"] is not None,
         )
+
+    def _record_price(self, l: Listing, ts: str) -> None:
+        if l.price is not None:
+            self.db.execute(
+                "INSERT INTO price_history (site, listing_id, at, price) VALUES (?,?,?,?)",
+                (l.site, l.id, ts, l.price),
+            )
+
+    def save_description(self, l: Listing) -> None:
+        if not l.description:
+            return  # keep an earlier description over an empty one
+        self.db.execute(
+            "UPDATE listings SET description=? WHERE site=? AND id=?", (l.description, l.site, l.id)
+        )
+        self.db.commit()
 
     def save_evaluation(self, l: Listing, evaluation: dict | None) -> None:
         score = verdict = None
@@ -111,6 +168,20 @@ class Store:
         )
         self.db.commit()
 
+    def queue_alert(self, payload: dict) -> int:
+        cur = self.db.execute(
+            "INSERT INTO pending_alerts (at, payload) VALUES (?,?)", (now(), json.dumps(payload))
+        )
+        self.db.commit()
+        return cur.lastrowid
+
+    def pending_alerts(self) -> list[sqlite3.Row]:
+        return self.db.execute("SELECT * FROM pending_alerts ORDER BY id").fetchall()
+
+    def remove_alert(self, alert_id: int) -> None:
+        self.db.execute("DELETE FROM pending_alerts WHERE id=?", (alert_id,))
+        self.db.commit()
+
     def log_event(self, kind: str, site: str = "", search: str = "", detail: str = "") -> None:
         self.db.execute(
             "INSERT INTO events (at, site, search, kind, detail) VALUES (?,?,?,?,?)",
@@ -125,6 +196,26 @@ class Store:
             (site, cutoff),
         ).fetchone()
         return row is not None
+
+    def last_blocks(self) -> dict[str, str]:
+        rows = self.db.execute("SELECT site, MAX(at) AS at FROM events WHERE kind='blocked' GROUP BY site")
+        return {r["site"]: r["at"] for r in rows}
+
+    def last_search(self) -> str | None:
+        return self.db.execute("SELECT MAX(at) FROM events WHERE kind='search'").fetchone()[0]
+
+    def rename_search(self, old: str, new: str) -> None:
+        with self.db:
+            self.db.execute("UPDATE listings SET search=? WHERE search=?", (new, old))
+            self.db.execute("UPDATE events SET search=? WHERE search=?", (new, old))
+
+    def listing(self, site: str, id_: str) -> sqlite3.Row | None:
+        return self.db.execute("SELECT * FROM listings WHERE site=? AND id=?", (site, id_)).fetchone()
+
+    def price_history(self, site: str | None = None, id_: str | None = None) -> list[sqlite3.Row]:
+        """Oldest first, for one listing or for all of them."""
+        where, args = ("", ()) if site is None else (" WHERE site=? AND listing_id=?", (site, id_))
+        return self.db.execute(f"SELECT * FROM price_history{where} ORDER BY id", args).fetchall()
 
     def recent(self, limit: int = 20, min_score: float | None = None) -> list[sqlite3.Row]:
         sql = "SELECT * FROM listings"

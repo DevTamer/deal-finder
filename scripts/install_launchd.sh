@@ -31,7 +31,12 @@ sed -e "s|__PROJECT_DIR__|$PROJECT_DIR|g" \
     "$PROJECT_DIR/launchd/$LABEL.plist.template" > "$PLIST"
 
 launchctl bootout "$DOMAIN" "$PLIST" 2>/dev/null || true
-launchctl bootstrap "$DOMAIN" "$PLIST"
+# bootout returns before the old job is fully gone, and bootstrap fails until it is.
+for attempt in 1 2 3 4 5; do
+  launchctl bootstrap "$DOMAIN" "$PLIST" && break
+  (( attempt < 5 )) || { echo "launchd refused the schedule. Try again." >&2; exit 1; }
+  sleep 1
+done
 echo "Installed $LABEL: every $MINUTES min (plus up to 5 min jitter)."
 echo "Logs: $PROJECT_DIR/logs/deal-finder.log"
 echo "Run now: launchctl kickstart $DOMAIN/$LABEL"

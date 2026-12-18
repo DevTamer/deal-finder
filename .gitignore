@@ -2,10 +2,12 @@
 .chrome-profile/
 
 # Local state and secrets
-config.yaml
+config.yaml*
 .env
+.env.*
+!.env.example
 *.db
-*.db-journal
+*.db-*
 .deal-finder.lock
 snapshots/
 logs/

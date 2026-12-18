@@ -6,12 +6,15 @@ ntfy. One person, low volume, their own signed-in browser profile.
 
 ## Layout
 
-- `deal_finder/cli.py`: commands `login`, `run`, `snapshot`, `recent`, `test-notify`; the run loop
+- `deal_finder/cli.py`: commands `login`, `run`, `ui`, `schedule`, `snapshot`, `recent`, `test-notify`; the run loop
 - `deal_finder/browser.py`: Playwright persistent context on the dedicated profile (`.chrome-profile/`), page loading, pauses, block detection
 - `deal_finder/sites/`: one adapter per site (`search_urls`, `parse_results`, `detail_text`); registry in `sites/__init__.py`
 - `deal_finder/evaluate.py`: keyword/price prefilter, Claude prompt and JSON parsing
-- `deal_finder/store.py`: SQLite (`listings`, `events`); new / seen / price-drop logic and block cooldowns
-- `deal_finder/notify.py`: ntfy JSON publish
+- `deal_finder/store.py`: SQLite (`listings`, `price_history`, `pending_alerts`, `events`); new / seen / price-drop logic and block cooldowns. A dry run works on `scratch_copy()`, never the real file
+- `deal_finder/notify.py`: ntfy JSON publish. Alerts are queued in `pending_alerts` first and removed once sent (`deliver`, `retry_alerts` in `cli.py`)
+- `deal_finder/web.py` and `deal_finder/ui/`: local page for browsing listings, standard library server and plain JS, no build step. Listing text is untrusted: insert it with `textContent` only
+- `deal_finder/items.py`: adds, changes and removes `searches` in `config.yaml` for the page. Uses ruamel.yaml so comments, layout and shared criteria text survive; `config.yaml` is the only record of what is tracked
+- `deal_finder/schedule.py`: reads and changes the launchd interval; the installed plist is the only record of it
 - `config.yaml` (git-ignored) from `config.example.yaml`; secrets in `.env`
 - `launchd/` and `scripts/install_launchd.sh`: macOS scheduling
 
