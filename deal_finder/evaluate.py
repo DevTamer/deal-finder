@@ -8,6 +8,8 @@ import re
 from .config import ClaudeConfig, SearchConfig
 from .sites.base import Listing
 
+FAIR_PRICE_SCORE = 6.0  # the most a listing gets without a real discount; 7 is "worth a message"
+
 SYSTEM_PROMPT = """You screen used-marketplace listings for one buyer.
 You get the buyer's criteria and one listing (title, price, location, and sometimes the
 listing text). Decide whether it fits the criteria and whether the price is good.
@@ -17,6 +19,8 @@ Rules:
   and lower your confidence instead of guessing.
 - Estimate fair used value from typical resale prices for that model, year and condition.
 - Be strict about hard requirements in the criteria (for example frame size).
+- A price at or just under the fair price is "fair", not a deal, even if the listing fits the
+  criteria perfectly. A shop's own "list price" is not evidence of the fair price.
 - Some listings come from shops and can be new, demo or certified pre-owned. Say which, if the
   listing does. Judge a used one against what a comparable new one costs today.
 
@@ -79,6 +83,22 @@ def parse_evaluation(text: str) -> dict:
     return data
 
 
+def require_discount(data: dict, price: float | None, percent: float) -> dict:
+    """Keep the score below "worth a message" unless the price is clearly under the fair price.
+
+    Claude has scored a bike asking $2,499.99 an 8 for being "under" a fair price of $2,500.
+    """
+    fair = data.get("estimated_fair_price")
+    if price is None or not isinstance(fair, (int, float)) or fair <= 0:
+        return data
+    if price > fair * (1 - percent / 100) and data["score"] > FAIR_PRICE_SCORE:
+        data["score"] = FAIR_PRICE_SCORE
+        data["verdict"] = "fair"
+        data["reason"] = (f"{data.get('reason') or ''} Not a deal: the price is not "
+                          f"{percent:g}% under the fair price.").strip()
+    return data
+
+
 class Evaluator:
     def __init__(self, cfg: ClaudeConfig):
         import anthropic
@@ -94,4 +114,4 @@ class Evaluator:
             messages=[{"role": "user", "content": build_user_prompt(l, s)}],
         )
         text = "".join(b.text for b in msg.content if getattr(b, "type", "") == "text")
-        return parse_evaluation(text)
+        return require_discount(parse_evaluation(text), l.price, self.cfg.min_discount_percent)

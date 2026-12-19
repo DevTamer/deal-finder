@@ -1,7 +1,7 @@
 import pytest
 
 from deal_finder.config import load_config, parse_search
-from deal_finder.evaluate import parse_evaluation, prefilter
+from deal_finder.evaluate import parse_evaluation, prefilter, require_discount
 from deal_finder.notify import deal_payload
 from deal_finder.sites.base import Listing
 from deal_finder.store import Store
@@ -86,3 +86,14 @@ def test_example_config_loads():
     assert {s.name for s in cfg.searches} >= {"Roubaix"}
     assert cfg.browser.profile_dir.name == ".chrome-profile"
     assert "58-61" in cfg.searches[0].criteria
+
+
+def test_full_price_is_not_a_deal():
+    def score(price, fair, score=8):
+        return require_discount({"score": score, "verdict": "good deal", "estimated_fair_price": fair}, price, 10)
+
+    assert score(2499.99, 2500)["score"] == 6 and score(2499.99, 2500)["verdict"] == "fair"
+    assert score(2251, 2500)["score"] == 6
+    assert score(2250, 2500)["score"] == 8 and score(2250, 2500)["verdict"] == "good deal"
+    assert score(2500, 2500, score=3) == {"score": 3, "verdict": "good deal", "estimated_fair_price": 2500}
+    assert score(None, 2500)["score"] == score(2500, None)["score"] == score(2500, "?")["score"] == 8

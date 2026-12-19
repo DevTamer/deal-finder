@@ -33,6 +33,7 @@ button { cursor: pointer; }
 h1 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
 .schedule { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--muted); }
 .schedule select { color: var(--ink); }
+.top .quiet { align-self: center; height: 36px; margin: 0; padding: 0 14px; background: var(--panel); white-space: nowrap; }
 select, input[type="search"] {
   height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel);
 }
@@ -224,7 +225,8 @@ footer { font-size: 12.5px; }
   html, body { height: auto; }
   body { padding: 14px 14px 10px; }
   .top { flex-wrap: wrap; gap: 4px 12px; }
-  .schedule { margin-left: 0; width: 100%; }
+  .schedule { margin-left: 0; flex: 1 1 0; min-width: 240px; white-space: nowrap; }
+  .schedule select { flex: 1; min-width: 0; }
   .segments { overflow-x: auto; max-width: 100%; }
   main { display: block; }
   .items { margin-bottom: 12px; }

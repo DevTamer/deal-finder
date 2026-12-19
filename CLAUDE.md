@@ -15,6 +15,7 @@ ntfy. One person, low volume, their own signed-in browser profile.
 - `deal_finder/notify.py`: ntfy JSON publish. Alerts are queued in `pending_alerts` first and removed once sent (`deliver`, `retry_alerts` in `cli.py`)
 - `deal_finder/web.py` and `deal_finder/ui/`: local page for browsing listings, standard library server and plain JS, no build step. Listing text is untrusted: insert it with `textContent` only
 - `deal_finder/items.py`: adds, changes and removes `searches` in `config.yaml` for the page. Uses ruamel.yaml so comments, layout and shared criteria text survive; `config.yaml` is the only record of what is tracked
+- `deal_finder/runner.py`: "Check now" on the page. Starts `run` as its own process, no sooner than 15 minutes after the last search (hard rule 3)
 - `deal_finder/schedule.py`: reads and changes the launchd interval; the installed plist is the only record of it
 - `config.yaml` (git-ignored) from `config.example.yaml`; secrets in `.env`
 - `launchd/` and `scripts/install_launchd.sh`: macOS scheduling

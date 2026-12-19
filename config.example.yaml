@@ -20,6 +20,7 @@ claude:
   enabled: true
   model: claude-haiku-5-5
   max_evaluations_per_run: 15
+  min_discount_percent: 10       # under this much below Claude's fair price, a listing scores 6 at most
   # API key: read from ANTHROPIC_API_KEY in .env
 
 # Only for opening the page from other devices through a proxy on this Mac, such as

@@ -109,7 +109,26 @@ function drawTop() {
     const n = data.unsentAlerts;
     notices.push(el("p", {}, `${n} ${n === 1 ? "alert has" : "alerts have"} not reached ntfy yet. The next run tries again.`));
   }
+  if (data.run === "failed") notices.push(el("p", {}, "The last check started here stopped with an error. See logs/deal-finder.log."));
   $("notices").replaceChildren(...notices);
+}
+
+function drawCheck() {
+  const running = data.run === "running";
+  $("check").hidden = !data.run;
+  $("check").disabled = running;
+  $("check").textContent = running ? "Checking…" : "Check now";
+}
+
+async function checkNow() {
+  $("check").disabled = true;
+  try {
+    data.run = (await api("/api/run", {})).run;
+    toast("Checking now. This takes about 5 minutes, and listings appear as they are found.");
+  } catch (e) {
+    toast(e.message);
+  }
+  drawCheck();
 }
 
 async function changeSchedule() {
@@ -528,6 +547,7 @@ async function send(path, body) {
 
 async function refresh() {
   const first = data === null;
+  const wasRunning = data?.run === "running";
   try {
     data = await api("/api/overview");
   } catch (e) {
@@ -537,6 +557,8 @@ async function refresh() {
   }
   filters.state ??= data.listings.some((l) => l.state === "alerted") ? "alerted" : "all";
   if (document.activeElement !== $("schedule")) drawTop();
+  drawCheck();
+  if (wasRunning && data.run === "idle") toast("The check is done.");
   drawItems();
   drawFilters();
   if (first) {
@@ -554,6 +576,7 @@ async function refresh() {
 }
 
 $("schedule").addEventListener("change", changeSchedule);
+$("check").addEventListener("click", checkNow);
 $("text").addEventListener("input", (e) => set("text", e.target.value));
 for (const id of ["site", "sort"]) $(id).addEventListener("change", (e) => set(id, e.target.value));
 $("more").addEventListener("click", () => { shown += PAGE; drawList(); });
@@ -575,4 +598,5 @@ $("rows").addEventListener("keydown", (e) => {
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && document.body.classList.contains("reading")) close(); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 setInterval(() => { if (!document.hidden) refresh(); }, 60_000);
+setInterval(() => { if (!document.hidden && data?.run === "running") refresh(); }, 10_000);
 refresh();

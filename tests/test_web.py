@@ -6,12 +6,15 @@ import os
 import plistlib
 import shutil
 import stat
+import sys
 import threading
+import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
-from deal_finder import schedule
+from deal_finder import cli, runner, schedule
 from deal_finder.config import load_config
 from deal_finder.lock import hold_lock
 from deal_finder.sites.base import Listing
@@ -204,3 +207,72 @@ def test_broken_config_is_reported(cfg, request_):
     cfg.path.write_text("searches: [")
     status, body = request_("GET", "/api/overview")
     assert status == 500 and "not valid YAML" in body["error"]
+
+
+@pytest.fixture
+def fake_run(cfg, monkeypatch):
+    """Stands in for a run. It notes the API key it was given, then waits to be told its exit code."""
+    code = (
+        "import os, pathlib, time\n"
+        "pathlib.Path('key').write_text(os.environ.get('ANTHROPIC_API_KEY', 'unset'))\n"
+        "end = pathlib.Path('end')\n"
+        "while not end.exists() or not end.read_text(): time.sleep(0.01)\n"
+        "print('ran')\n"
+        "raise SystemExit(int(end.read_text()))\n"
+    )
+    monkeypatch.setattr(runner, "command", lambda cfg: [sys.executable, "-c", code])
+    yield cfg.base_dir
+    (cfg.base_dir / "end").write_text("0")  # never leave one behind
+
+
+def wait_for(check):
+    deadline = time.monotonic() + 5
+    while not check():
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+
+
+JSON = {"Content-Type": "application/json"}
+
+
+@pytest.mark.parametrize("code, after", [("0", "idle"), ("1", "failed")])
+def test_check_now_runs_once_and_reports_the_end(request_, fake_run, code, after):
+    state = lambda: request_("GET", "/api/overview")[1]["run"]
+    assert state() == "idle"
+    assert request_("POST", "/api/run", "{}", **JSON) == (200, {"run": "running"})
+    assert state() == "running"
+    assert request_("POST", "/api/run", "{}", **JSON) == (409, {"error": "A check is already running."})
+    (fake_run / "end").write_text(code)
+    wait_for(lambda: state() != "running")
+    assert state() == after
+    assert (fake_run / "logs" / "deal-finder.log").read_text() == "ran\n"
+
+
+def test_check_now_waits_for_other_runs_and_the_shortest_interval(cfg, request_, fake_run):
+    with hold_lock(cfg.base_dir):
+        status, body = request_("POST", "/api/run", "{}", **JSON)
+    assert status == 409 and "using Chrome" in body["error"]
+    s = Store(cfg.database)
+    s.log_event("search", "craigslist", "Roubaix", "3")
+    status, body = request_("POST", "/api/run", "{}", **JSON)
+    assert status == 409 and "wait 15 more minutes" in body["error"]
+    s.db.execute("UPDATE events SET at=?", ((datetime.now(timezone.utc) - timedelta(minutes=16)).isoformat(),))
+    s.db.commit()
+    s.close()
+    assert request_("POST", "/api/run", "{}", **JSON)[0] == 200
+
+
+def test_check_now_does_not_pass_on_an_old_key(cfg, request_, fake_run, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "x")  # so that monkeypatch restores it afterwards
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    (cfg.base_dir / ".env").write_text("ANTHROPIC_API_KEY=\n")  # the page started before the key was added
+    request_("GET", "/api/overview")
+    assert os.environ["ANTHROPIC_API_KEY"] == ""
+    request_("POST", "/api/run", "{}", **JSON)
+    wait_for(lambda: (fake_run / "key").exists() and (fake_run / "key").read_text())
+    assert (fake_run / "key").read_text() == "unset"  # so the run reads .env itself
+
+
+def test_check_now_command_is_a_plain_run(cfg):
+    args = cli.build_parser().parse_args(runner.command(cfg)[3:])
+    assert (args.cmd, Path(args.config), args.dry_run, args.site) == ("run", cfg.path, False, None)

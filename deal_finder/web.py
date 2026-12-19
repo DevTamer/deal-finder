@@ -22,6 +22,7 @@ from . import schedule
 from .config import Config, ConfigError, SearchConfig, load_config
 from .evaluate import prefilter
 from .items import ItemError, remove_item, save_item
+from .runner import RunError, Runner
 from .sites.base import Listing
 from .store import Store
 
@@ -166,6 +167,7 @@ def schedule_info(cfg: Config) -> dict:
 
 class Handler(BaseHTTPRequestHandler):
     config_path: Path  # set by make_server
+    runner: Runner
     allowed_hosts: frozenset[str] = frozenset()
 
     def do_GET(self) -> None:
@@ -185,7 +187,7 @@ class Handler(BaseHTTPRequestHandler):
         store = Store(cfg.database)
         try:
             if url.path == "/api/overview":
-                return self._json(200, overview(cfg, store))
+                return self._json(200, overview(cfg, store) | {"run": self.runner.state()})
             q = parse_qs(url.query)
             found = detail(cfg, store, q.get("site", [""])[0], q.get("id", [""])[0])
         finally:
@@ -197,6 +199,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self._is_local() or self.headers.get("Content-Type") != "application/json":
             return self._json(403, {"error": "Forbidden"})
         action = {
+            "/api/run": self._start_run,
             "/api/schedule": self._change_schedule,
             "/api/item/save": self._save_item,
             "/api/item/remove": self._remove_item,
@@ -206,11 +209,15 @@ class Handler(BaseHTTPRequestHandler):
         try:
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
             result = action(load_config(self.config_path), body)
-        except (schedule.ScheduleError, ItemError, ConfigError) as e:
+        except (RunError, schedule.ScheduleError, ItemError, ConfigError) as e:
             return self._json(409, {"error": str(e)})
         except (ValueError, KeyError, TypeError):
             return self._json(400, {"error": "The request was not understood."})
         return self._json(200, result)
+
+    def _start_run(self, cfg: Config, body: dict) -> dict:
+        self.runner.start(cfg)
+        return {"run": self.runner.state()}
 
     def _change_schedule(self, cfg: Config, body: dict) -> dict:
         minutes = body["minutes"]
@@ -256,5 +263,5 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def make_server(config_path: Path, port: int, allowed_hosts: Iterable[str] = ()) -> ThreadingHTTPServer:
-    bound = {"config_path": config_path, "allowed_hosts": frozenset(allowed_hosts)}
+    bound = {"config_path": config_path, "runner": Runner(), "allowed_hosts": frozenset(allowed_hosts)}
     return ThreadingHTTPServer(("127.0.0.1", port), type("BoundHandler", (Handler,), bound))

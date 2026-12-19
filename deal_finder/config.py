@@ -41,6 +41,7 @@ class ClaudeConfig:
     enabled: bool = True
     model: str = "claude-haiku-5-5"
     max_evaluations_per_run: int = 15
+    min_discount_percent: float = 10.0
     api_key: str = ""
 
 
@@ -86,6 +87,9 @@ class Config:
     shops_every_hours: float = 6.0
 
 
+_from_dotenv: set[str] = set()
+
+
 def load_dotenv(path: Path) -> None:
     """Minimal .env reader. Existing environment variables win."""
     if not path.is_file():
@@ -99,6 +103,12 @@ def load_dotenv(path: Path) -> None:
         value = value.strip().strip('"').strip("'")
         if key and key not in os.environ:
             os.environ[key] = value
+            _from_dotenv.add(key)
+
+
+def env_without_dotenv() -> dict[str, str]:
+    """The environment this process was started with, so that a new one reads .env afresh."""
+    return {k: v for k, v in os.environ.items() if k not in _from_dotenv}
 
 
 def _as_list(value) -> list[str]:
@@ -194,6 +204,7 @@ def load_config(path: str | Path) -> Config:
         enabled=bool(c.get("enabled", True)),
         model=str(c.get("model", "claude-haiku-5-5")),
         max_evaluations_per_run=int(c.get("max_evaluations_per_run", 15)),
+        min_discount_percent=float(c.get("min_discount_percent", 10)),
         api_key=os.environ.get("ANTHROPIC_API_KEY", ""),
     )
 

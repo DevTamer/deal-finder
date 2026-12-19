@@ -16,6 +16,7 @@ pushes back, the tool backs off for 12 hours and tells you.
 3. New listings that pass the cheap filters (price range, excluded words) get their
    listing page opened so the description is available (capped per run).
 4. Claude scores the listing 0 to 10 against your `criteria` and estimates a fair price.
+   Unless the price is at least `claude.min_discount_percent` (10) under that, the score is 6 at most.
 5. Score at or above `ntfy.min_score` sends a notification with a tap-to-open link.
    Listings you were notified about send another alert when the price drops.
    Listings that scored too low are scored again when the price drops.
@@ -61,13 +62,13 @@ run it by hand.
 | --- | --- |
 | `deal-finder login` | Open the dedicated profile to sign in and set location |
 | `deal-finder run` | Run every search once (`--search NAME`, `--site offerup`, `--dry-run`, `--no-claude`) |
-| `deal-finder ui` | Browse listings in a local web page (`--port 8765`, `--no-open`) |
+| `deal-finder ui` | Browse listings in a local web page (`--port 8765`, `--no-open`). "Check now" there starts a run, at most every 15 minutes |
 | `deal-finder schedule` | Show how often it runs; `schedule 60` or `schedule off` changes it |
 | `deal-finder recent` | List recently seen listings (`--min-score 7`, `--limit 50`) |
 | `deal-finder snapshot --site craigslist` | Save the search page HTML and a screenshot to `snapshots/` |
 | `deal-finder test-notify` | Send a test notification |
 
-Logs from scheduled runs go to `logs/deal-finder.log`.
+Logs from scheduled runs and from "Check now" go to `logs/deal-finder.log`.
 
 ### From your phone
 
@@ -80,7 +81,7 @@ The page listens on this Mac only. With Tailscale you can put it in front of you
 3. `tailscale serve --bg 8770`, then open `https://my-mac.my-tailnet.ts.net` on the phone.
    `tailscale serve reset` takes it down.
 
-Every device on the tailnet can then change searches and the schedule. Do not use
+Every device on the tailnet can then start runs and change searches and the schedule. Do not use
 `tailscale funnel`: it would put the page on the public internet, and there is no password.
 
 ## Searches
