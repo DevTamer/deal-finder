@@ -112,7 +112,7 @@ def handle_listing(l, seen, search, site, page, cfg, store, evaluator, budget, d
         deliver(cfg, store, payload, dry_run)
         return "notified-drop"
 
-    if seen.evaluated and seen.status != "price_drop":
+    if seen.evaluated:
         return "already-evaluated"
 
     ok, why = prefilter(l, search)

@@ -18,6 +18,7 @@ pushes back, the tool backs off for 12 hours and tells you.
 4. Claude scores the listing 0 to 10 against your `criteria` and estimates a fair price.
 5. Score at or above `ntfy.min_score` sends a notification with a tap-to-open link.
    Listings you were notified about send another alert when the price drops.
+   Listings that scored too low are scored again when the price drops.
    If ntfy cannot be reached, the alert is kept and the next run tries again, for up to 3 days.
 
 Anything over the per-run caps waits for the next run.

@@ -189,6 +189,32 @@ def test_listing_waits_when_no_detail_page_is_left(world):
     assert world.rows("SELECT evaluated_at FROM listings") == [(None,)]
 
 
+@pytest.mark.parametrize("held_back_by", ["evaluation cap", "detail page cap", "claude error"])
+def test_price_drop_is_rescored_even_if_the_first_try_is_held_back(world, monkeypatch, held_back_by):
+    world.score = 3
+    world.run()
+    world.site.price = 1000.0
+    world.score = 9
+    config = world.config.read_text()
+    with monkeypatch.context() as m:
+        if held_back_by == "evaluation cap":
+            world.config.write_text(config + "claude: {max_evaluations_per_run: 0}\n")
+        elif held_back_by == "detail page cap":
+            world.config.write_text(config + "max_detail_pages_per_run: 0\n")
+        else:
+            def fail(*args):
+                raise RuntimeError("overloaded")
+            m.setattr(cli.Evaluator, "evaluate", fail)
+        world.run()
+    assert world.sent == []
+    assert world.rows("SELECT evaluated_at, score, verdict, evaluation FROM listings") == [(None,) * 4]
+
+    world.config.write_text(config)
+    world.run()
+    world.run()
+    assert world.sent == [("t", "$1,000 Roubaix 58")]
+
+
 def test_run_records_price_changes_and_description(world):
     for price in (1500.0, 1500.0, 1000.0, None, 1000.0, 1200.0):
         world.site.price = price

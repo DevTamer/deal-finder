@@ -127,13 +127,23 @@ class Store:
         )
         if l.price != old:
             self._record_price(l, ts)
+        notified = row["notified_at"] is not None
+        rescore = dropped and not notified
+        if rescore:
+            # The old score was for a higher price. Clearing it here, not once there is a new one,
+            # keeps the listing waiting if this run hits a cap or Claude fails.
+            self.db.execute(
+                """UPDATE listings SET evaluated_at=NULL, score=NULL, verdict=NULL, evaluation=NULL
+                   WHERE site=? AND id=?""",
+                (l.site, l.id),
+            )
         self.db.commit()
         return SeenResult(
             "price_drop" if dropped else "seen",
             old,
-            row["evaluated_at"] is not None,
-            row["score"],
-            row["notified_at"] is not None,
+            row["evaluated_at"] is not None and not rescore,
+            None if rescore else row["score"],
+            notified,
         )
 
     def _record_price(self, l: Listing, ts: str) -> None:
