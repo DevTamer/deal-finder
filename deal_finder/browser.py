@@ -26,6 +26,7 @@ def open_browser(cfg: BrowserConfig, headless: bool | None = None) -> Iterator:
         "user_data_dir": str(cfg.profile_dir),
         "headless": cfg.headless if headless is None else headless,
         "no_viewport": True,
+        "chromium_sandbox": True,  # Playwright leaves it off; listing pages are untrusted
     }
     if cfg.channel and cfg.channel != "chromium":
         kwargs["channel"] = cfg.channel
