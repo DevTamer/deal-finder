@@ -1,7 +1,7 @@
 import pytest
 
 from deal_finder.config import load_config, parse_search
-from deal_finder.evaluate import parse_evaluation, prefilter, require_discount
+from deal_finder.evaluate import Promise, parse_evaluation, prefilter, promise, require_discount
 from deal_finder.notify import deal_payload
 from deal_finder.sites.base import Listing
 from deal_finder.store import Store
@@ -97,3 +97,44 @@ def test_full_price_is_not_a_deal():
     assert score(2250, 2500)["score"] == 8 and score(2250, 2500)["verdict"] == "good deal"
     assert score(2500, 2500, score=3) == {"score": 3, "verdict": "good deal", "estimated_fair_price": 2500}
     assert score(None, 2500)["score"] == score(2500, None)["score"] == score(2500, "?")["score"] == 8
+
+
+SIZED = parse_search({"name": "R", "query": "specialized roubaix", "sites": ["offerup", "shops"], "sizes": [61]})
+
+
+@pytest.mark.parametrize("title, size", [
+    ("Specialized Roubaix 2015 54cm", "54"), ("Roubaix SL2 48Cm Shimano 105", "48"), ("Roubaix Pro (52cm)", "52"),
+    ("Roubaix size \u201c52\u201d", "52"), ("Roubaix, Size - 58cm, 2025", "58"), ("Roubaix Size 54 LARGE", "54"),
+    ("Roubaix elite 56.5 cm", "56.5"),
+])
+def test_prefilter_skips_titles_with_another_size(title, size):
+    assert prefilter(L(title=title), SIZED) == (False, f"title says size {size}")
+
+
+@pytest.mark.parametrize("title", [
+    "2020 Specialized Roubaix Comp - 61cm Road Bike", "Roubaix size 61", "Roubaix 58cm and 61cm, pick one",
+    "Specialized Roubaix", "Roubaix X-Large", "2021 56 Specialized Roubaix",  # a bare number could be anything
+    "Roubaix with 42cm bars", "Roubaix 172.5mm cranks", "Roubaix 6061 aluminum",
+])
+def test_prefilter_keeps_titles_that_might_be_the_right_size(title):
+    assert prefilter(L(title=title), SIZED)[0]
+
+
+def test_size_check_needs_wanted_sizes_in_numbers():
+    title = L(title="Roubaix 54cm")
+    assert prefilter(title, SEARCH)[0]
+    assert prefilter(title, parse_search({"name": "R", "query": "roubaix", "sizes": ["M"]}))[0]
+    assert prefilter(L(site="shops", title="Roubaix 54cm"), SIZED)[0]  # the shop was asked for 61 already
+
+
+def test_promise_orders_titles():
+    titles = ["2021 56 Specialized Roubaix", "Specialized Bike", "Specialized Roubaix", "Roubaix 61cm"]
+    assert [promise(L(title=t), SIZED) for t in titles] == [
+        Promise.MAYBE_OTHER_SIZE, Promise.UNCLEAR, Promise.RIGHT_NAME, Promise.RIGHT_SIZE,
+    ]
+    assert promise(L(site="shops", title="Specialized Roubaix SL8"), SIZED) == Promise.RIGHT_SIZE
+
+
+def test_old_name_for_sizes_is_refused():
+    with pytest.raises(ValueError, match="now called sizes"):
+        parse_search({"name": "R", "query": "roubaix", "shop_sizes": ["61"]})

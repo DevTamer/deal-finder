@@ -141,8 +141,8 @@ def test_typical_price_ignores_excluded_words_but_not_the_price_range(path, tmp_
 
 
 def test_shops_item_gets_no_craigslist_settings(path):
-    new = form(path, name="From shops", sites=["shops"], shop_sizes=["61"])
-    assert save(path, None, new)["From shops"].shop_sizes == ["61"]
+    new = form(path, name="From shops", sites=["shops"], sizes=["61"])
+    assert save(path, None, new)["From shops"].sizes == ["61"]
     assert not [l for l in changed_lines(path) if "craigslist" in l]
 
 

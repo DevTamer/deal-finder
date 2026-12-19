@@ -21,7 +21,7 @@ from .lock import Busy, hold_lock
 from .store import Store
 
 TEXT = ("name", "query", "criteria", "craigslist_category")
-LISTS = ("sites", "craigslist_regions", "include_any", "exclude_any", "shop_sizes")
+LISTS = ("sites", "craigslist_regions", "include_any", "exclude_any", "sizes")
 PRICES = ("min_price", "max_price")
 FIELDS = TEXT + LISTS + PRICES
 

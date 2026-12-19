@@ -39,7 +39,7 @@ LEBEL = """
 
 
 def search(**changes):
-    return parse_search({"name": "s", "query": "specialized roubaix", "sites": ["shops"], "shop_sizes": [61]} | changes)
+    return parse_search({"name": "s", "query": "specialized roubaix", "sites": ["shops"], "sizes": [61]} | changes)
 
 
 def found(products, s):
@@ -58,9 +58,9 @@ def test_one_listing_per_bike_at_the_cheapest_matching_size_in_stock():
 
 def test_size_can_be_in_the_title_or_not_asked_for():
     stock = parse_shopify(STOCK, SHOP.url)
-    assert [l.price for l in found(stock, search(shop_sizes=["58"]))] == [2399.99, 2799]
-    assert [l.id for l in found(stock, search(shop_sizes=[]))] == ["1", "2"]
-    assert found(stock, search(shop_sizes=["6"])) == []
+    assert [l.price for l in found(stock, search(sizes=["58"]))] == [2399.99, 2799]
+    assert [l.id for l in found(stock, search(sizes=[]))] == ["1", "2"]
+    assert found(stock, search(sizes=["6"])) == []
 
 
 def test_excluded_words_ignore_shop_marketing_text():

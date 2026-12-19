@@ -255,8 +255,8 @@ shops:
   - {name: Bad Shop, url: "https://bad.example", collections: [bikes]}
   - {name: Off, url: "https://off.example", collections: [bikes], enabled: false}
 searches:
-  - {name: A, query: roubaix, sites: [shops], shop_sizes: [61], max_price: 3000}
-  - {name: B, query: roubaix, sites: [shops], shop_sizes: [58], max_price: 3000}
+  - {name: A, query: roubaix, sites: [shops], sizes: [61], max_price: 3000}
+  - {name: B, query: roubaix, sites: [shops], sizes: [58], max_price: 3000}
 """
 
 
@@ -273,10 +273,89 @@ def test_shops_are_fetched_once_and_blocked_one_by_one(world, monkeypatch):
     monkeypatch.setattr(cli, "fetch_products", fake_fetch)
     world.run()
     assert fetched == ["Good Shop", "Bad Shop"]  # two searches, one download each, and not the disabled one
-    assert world.sent == [("t", "deal-finder paused Bad Shop"), ("t", "$2,500 Roubaix SL8 (61)")][::-1]
+    assert world.sent == [("t", "deal-finder paused Bad Shop"), ("t", "$2,500 Roubaix SL8 (61)")]
     assert world.rows("SELECT site, id, location FROM listings") == [("shops", "7-61", "Good Shop")]
 
     world.run()
     assert len(fetched) == 2  # checked recently
     world.run("--site", "shops")
     assert fetched[2:] == ["Good Shop"]  # asked for by name, but the blocked one stays paused
+
+
+class ManySite(FakeSite):
+    """A site with several listings, which notes the pages opened."""
+
+    def __init__(self, name, titles):
+        self.name, self.titles = name, titles
+
+    def search_urls(self, search):
+        return [f"https://{self.name}/search"]
+
+    def parse_results(self, html, page_url):
+        return [Listing(self.name, str(i), f"https://{self.name}/{i}", t, 1000.0) for i, t in enumerate(self.titles)]
+
+
+@pytest.fixture
+def two_sites(world, monkeypatch):
+    world.score = 1
+    world.config.write_text(
+        "ntfy: {topic: t}\nmax_detail_pages_per_run: 3\nsearches:\n"
+        "  - {name: A, query: specialized roubaix, sites: [craigslist, offerup], sizes: [61]}\n"
+        "  - {name: B, query: roubaix, sites: [craigslist]}\n"
+    )
+    monkeypatch.setitem(cli.SITES, "craigslist", ManySite(
+        "craigslist", ["Specialized Roubaix 54cm", "Specialized bike", "Specialized Roubaix", "Specialized Roubaix Pro"]))
+    monkeypatch.setitem(cli.SITES, "offerup", ManySite(
+        "offerup", ["Specialized Roubaix", "Road bike", "Roubaix 61cm"]))
+    world.opened, world.fail = [], {}
+
+    def fake_load(page, url, cfg, scroll_steps=3):
+        if not url.endswith("/search"):
+            world.opened.append(url.removeprefix("https://"))
+            if error := world.fail.get(url.removeprefix("https://")):
+                raise error
+        return ""
+
+    monkeypatch.setattr(cli, "load", fake_load)
+    return world
+
+
+def test_pages_go_to_the_likeliest_listings_of_all_sites(two_sites):
+    two_sites.run("--search", "A")
+    assert two_sites.opened == ["offerup/2", "offerup/0", "craigslist/2"]
+    two_sites.run("--search", "A")
+    assert two_sites.opened[3:] == ["craigslist/3", "craigslist/1", "offerup/1"]
+    two_sites.run("--search", "A")
+    assert len(two_sites.opened) == 6  # the 54cm one is never opened
+
+
+def test_a_listing_found_by_two_searches_is_judged_once(two_sites):
+    two_sites.score = 9
+    two_sites.config.write_text(two_sites.config.read_text().replace("per_run: 3", "per_run: 20"))
+    two_sites.run()
+    assert sorted(two_sites.opened) == sorted(set(two_sites.opened))
+    assert len(two_sites.sent) == 7  # one each; the 54cm one through B, which takes any size
+
+
+def test_a_block_while_judging_stops_only_that_site(two_sites):
+    two_sites.fail["offerup/2"] = BlockedError("captcha")
+    two_sites.run("--search", "A")
+    assert two_sites.opened == ["offerup/2", "craigslist/2", "craigslist/3"]
+    assert two_sites.sent == [("t", "deal-finder paused offerup")]
+    two_sites.run("--search", "A")
+    assert two_sites.opened[3:] == ["craigslist/1"]
+
+
+def test_a_page_that_fails_counts_towards_the_cap_and_is_tried_again(two_sites):
+    two_sites.fail["offerup/2"] = TimeoutError("slow")
+    two_sites.run("--search", "A")
+    assert two_sites.opened == ["offerup/2", "offerup/0", "craigslist/2"]
+    two_sites.fail.clear()
+    two_sites.run("--search", "A")
+    assert two_sites.opened[3] == "offerup/2"
+
+
+def test_no_page_is_opened_once_the_evaluations_are_used_up(two_sites):
+    two_sites.config.write_text(two_sites.config.read_text() + "claude: {max_evaluations_per_run: 1}\n")
+    two_sites.run("--search", "A")
+    assert two_sites.opened == ["offerup/2"]

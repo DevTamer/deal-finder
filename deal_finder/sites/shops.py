@@ -5,7 +5,7 @@ Two kinds of feed, set per shop in config.yaml:
   * lebel:   the collection pages of lebelbicycles.com, which has no such feed
 
 A shop lists one product with many sizes, so a search can name the sizes it wants
-(shop_sizes). Each product becomes one listing, at its cheapest matching size in stock.
+(sizes). Each product becomes one listing, at its cheapest matching size in stock.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from urllib.parse import urljoin
 
 from bs4 import BeautifulSoup
 
-from .base import BlockedError, Listing, clean, first_text, looks_blocked, parse_price
+from .base import BlockedError, Listing, clean, first_text, looks_blocked, mentions, parse_price
 
 USER_AGENT = "deal-finder/0.1 (personal price watcher)"
 SHOPIFY_PAGE = 250  # the most Shopify returns at once
@@ -87,17 +87,12 @@ def parse_lebel(html: str, shop_url: str) -> list[Product]:
     return found
 
 
-def _mentions(text: str, term: str) -> bool:
-    """'61' is in 'Grey / 61' and 'Size: 61cm', but not in '1961' or '6.1'."""
-    return re.search(rf"(?<![a-z0-9.]){re.escape(term.lower())}(?:\s?cm)?(?![a-z0-9])", text.lower()) is not None
-
-
 def to_listing(product: Product, shop, search) -> Listing | None:
     """The product as this search sees it, or None when it is something else or the wrong size."""
-    if not all(_mentions(product.title, word) for word in search.query.split()):
+    if not all(mentions(product.title, word) for word in search.query.split()):
         return None
-    sizes = search.shop_sizes
-    offers = [o for o in product.offers if not sizes or any(_mentions(f"{product.title} {o.name}", s) for s in sizes)]
+    sizes = search.sizes
+    offers = [o for o in product.offers if not sizes or any(mentions(f"{product.title} {o.name}", s) for s in sizes)]
     if not offers:
         return None
     best = min(offers, key=lambda o: o.price if o.price is not None else float("inf"))

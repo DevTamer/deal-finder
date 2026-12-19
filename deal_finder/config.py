@@ -40,7 +40,7 @@ class NtfyConfig:
 class ClaudeConfig:
     enabled: bool = True
     model: str = "claude-haiku-5-5"
-    max_evaluations_per_run: int = 15
+    max_evaluations_per_run: int = 20
     min_discount_percent: float = 10.0
     api_key: str = ""
 
@@ -67,7 +67,7 @@ class SearchConfig:
     craigslist_regions: list[str] = field(default_factory=lambda: ["losangeles"])
     craigslist_category: str = "sss"
     offerup_params: dict[str, str] = field(default_factory=dict)
-    shop_sizes: list[str] = field(default_factory=list)
+    sizes: list[str] = field(default_factory=list)
     fetch_details: bool = True
 
 
@@ -80,7 +80,7 @@ class Config:
     claude: ClaudeConfig
     searches: list[SearchConfig]
     database: Path
-    max_detail_pages_per_run: int = 8
+    max_detail_pages_per_run: int = 20
     block_cooldown_hours: float = 12.0
     ui_allowed_hosts: list[str] = field(default_factory=list)
     shops: list[ShopConfig] = field(default_factory=list)  # only the enabled ones
@@ -131,6 +131,8 @@ def parse_search(raw: dict) -> SearchConfig:
     unknown = set(sites) - KNOWN_SITES
     if unknown:
         raise ConfigError(f"Search {raw['name']!r} has unknown sites: {sorted(unknown)}")
+    if "shop_sizes" in raw:
+        raise ConfigError(f"Search {raw['name']!r}: shop_sizes is now called sizes, and counts for every site")
     return SearchConfig(
         name=str(raw["name"]),
         query=str(raw["query"]),
@@ -143,7 +145,7 @@ def parse_search(raw: dict) -> SearchConfig:
         craigslist_regions=_as_list(raw.get("craigslist_regions") or ["losangeles"]),
         craigslist_category=str(raw.get("craigslist_category") or "sss"),
         offerup_params={str(k): str(v) for k, v in (raw.get("offerup_params") or {}).items()},
-        shop_sizes=_as_list(raw.get("shop_sizes")),
+        sizes=_as_list(raw.get("sizes")),
         fetch_details=bool(raw.get("fetch_details", True)),
     )
 
@@ -203,7 +205,7 @@ def load_config(path: str | Path) -> Config:
     claude = ClaudeConfig(
         enabled=bool(c.get("enabled", True)),
         model=str(c.get("model", "claude-haiku-5-5")),
-        max_evaluations_per_run=int(c.get("max_evaluations_per_run", 15)),
+        max_evaluations_per_run=int(c.get("max_evaluations_per_run", 20)),
         min_discount_percent=float(c.get("min_discount_percent", 10)),
         api_key=os.environ.get("ANTHROPIC_API_KEY", ""),
     )
@@ -226,7 +228,7 @@ def load_config(path: str | Path) -> Config:
         claude=claude,
         searches=searches,
         database=_resolve(base, raw.get("database", "deals.db")),
-        max_detail_pages_per_run=int(raw.get("max_detail_pages_per_run", 8)),
+        max_detail_pages_per_run=int(raw.get("max_detail_pages_per_run", 20)),
         block_cooldown_hours=float(raw.get("block_cooldown_hours", 12)),
         shops=shops,
         shops_every_hours=float(raw.get("shops_every_hours", 6)),

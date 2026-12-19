@@ -13,8 +13,9 @@ pushes back, the tool backs off for 12 hours and tells you.
 
 1. For each search, open the search page on each site (Craigslist: one page per region).
 2. Parse the results and compare with `deals.db`: new listing, price drop, or already seen.
-3. New listings that pass the cheap filters (price range, excluded words) get their
-   listing page opened so the description is available (capped per run).
+3. New listings that pass the cheap filters (price range, excluded words, another size in the
+   title) get their listing page opened so the description is available. At most 20 per run
+   (`max_detail_pages_per_run`), likeliest titles first, whichever site they are on.
 4. Claude scores the listing 0 to 10 against your `criteria` and estimates a fair price.
    Unless the price is at least `claude.min_discount_percent` (10) under that, the score is 6 at most.
 5. Score at or above `ntfy.min_score` sends a notification with a tap-to-open link.
@@ -30,7 +31,8 @@ good prices can later be judged against what you have actually seen.
 
 ## Setup (each Mac)
 
-Needs Python 3.11+ and Google Chrome.
+Needs Python 3.11+ and Google Chrome. Put the folder outside `Desktop`, `Documents` and `Downloads`,
+for example in `~/repos`: macOS does not let scheduled runs read those three.
 
 ```bash
 git clone <your repo> deal-finder && cd deal-finder
@@ -101,11 +103,15 @@ condition) in `criteria`. Craigslist regions are subdomains (`orangecounty`,
 `losangeles`, `inlandempire`); category `bia` is bicycles, `sss` is everything.
 OfferUp uses the location saved in the profile.
 
+`sizes: ["61"]` skips listings whose title plainly gives another size, like `54cm` or `Size 54`, and
+judges titles that say 61 first. A title without a size still gets its page opened, so keep the size
+in `criteria` too.
+
 ### Shops
 
 Put `shops` in a search's `sites` to look through the stock of the shops listed under `shops` in
-`config.yaml`. `shop_sizes: ["61"]` keeps only bikes with that size in stock; a bike that comes in
-many sizes and colors is one listing, at its cheapest match. Excluded words are checked against
+`config.yaml`. With `sizes`, only bikes with one of those sizes in stock are kept; a bike that comes
+in many sizes and colors is one listing, at its cheapest match. Excluded words are checked against
 the title only, because shop descriptions are full of marketing text.
 
 Shops are checked every `shops_every_hours` (6), not on every run; `run --site shops` checks them

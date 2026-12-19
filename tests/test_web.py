@@ -15,11 +15,11 @@ from pathlib import Path
 import pytest
 
 from deal_finder import cli, runner, schedule
-from deal_finder.config import load_config
+from deal_finder.config import load_config, parse_search
 from deal_finder.lock import hold_lock
 from deal_finder.sites.base import Listing
 from deal_finder.store import Store
-from deal_finder.web import State, make_server
+from deal_finder.web import State, make_server, typical_price
 
 PROJECT = Path(__file__).resolve().parent.parent
 
@@ -276,3 +276,10 @@ def test_check_now_does_not_pass_on_an_old_key(cfg, request_, fake_run, monkeypa
 def test_check_now_command_is_a_plain_run(cfg):
     args = cli.build_parser().parse_args(runner.command(cfg)[3:])
     assert (args.cmd, Path(args.config), args.dry_run, args.site) == ("run", cfg.path, False, None)
+
+
+def test_typical_price_counts_other_sizes():
+    search = parse_search({"name": "R", "query": "roubaix", "sizes": ["61"]})
+    rows = [{"site": "offerup", "id": str(i), "url": "", "title": f"Roubaix {48 + i}cm", "price": 1000.0, "description": ""}
+            for i in range(5)]
+    assert typical_price(rows, search)["count"] == 5

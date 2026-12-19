@@ -467,12 +467,12 @@ function edit(item) {
   editing = item?.name ?? null;
   const like = item ?? {  // a new item starts where the others look
     name: "", query: "", min_price: null, max_price: null, criteria: "", include_any: [], exclude_any: ["wanted", "wtb"],
-    sites: Object.keys(SITE_NAMES).filter((s) => s !== "shops" || data.shops.length), shop_sizes: [], craigslist_regions: data.items[0]?.craigslist_regions ?? [], craigslist_category: "sss",
+    sites: Object.keys(SITE_NAMES).filter((s) => s !== "shops" || data.shops.length), sizes: [], craigslist_regions: data.items[0]?.craigslist_regions ?? [], craigslist_category: "sss",
   };
   $("editor-title").textContent = item ? `Edit ${item.name}` : "Add an item";
   for (const name of ["name", "query", "criteria", "craigslist_category"]) field(name).value = like[name];
   for (const name of ["min_price", "max_price"]) field(name).value = like[name] ?? "";
-  for (const name of ["include_any", "exclude_any", "craigslist_regions", "shop_sizes"]) field(name).value = like[name].join(", ");
+  for (const name of ["include_any", "exclude_any", "craigslist_regions", "sizes"]) field(name).value = like[name].join(", ");
   for (const box of field("sites")) box.checked = like.sites.includes(box.value);
   $("shops-box").hidden = !data.shops.length && !like.sites.includes("shops");
   $("shops-box").querySelector("span").textContent = `Shops: ${data.shops.join(", ") || "none turned on in config.yaml"}`;
@@ -492,7 +492,6 @@ function edit(item) {
 function drawCost() {
   const sites = chosenSites();
   $("craigslist-fields").hidden = !sites.includes("craigslist");
-  $("shops-fields").hidden = !sites.includes("shops");
   const pages = (sites.includes("craigslist") ? words(field("craigslist_regions").value).length : 0) + (sites.includes("offerup") ? 1 : 0);
   $("cost").textContent = `Opens ${pages} search ${pages === 1 ? "page" : "pages"} per run. Fewer pages make a block less likely.`
     + (editing ? " Changes apply from the next run. Listings that already have a score keep it." : "");
@@ -502,7 +501,7 @@ async function saveItem(event) {
   event.preventDefault();
   const item = { sites: chosenSites() };
   for (const name of ["name", "query", "criteria", "craigslist_category"]) item[name] = field(name).value;
-  for (const name of ["include_any", "exclude_any", "craigslist_regions", "shop_sizes"]) item[name] = words(field(name).value);
+  for (const name of ["include_any", "exclude_any", "craigslist_regions", "sizes"]) item[name] = words(field(name).value);
   for (const name of ["min_price", "max_price"]) item[name] = typedPrice(field(name).value);
   if (Number.isNaN(item.min_price) || Number.isNaN(item.max_price)) {
     $("form-error").textContent = "Write prices as plain numbers, like 1500.";

@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 import re
+from enum import IntEnum
 
 from .config import ClaudeConfig, SearchConfig
-from .sites.base import Listing
+from .sites.base import Listing, mentions
 
 FAIR_PRICE_SCORE = 6.0  # the most a listing gets without a real discount; 7 is "worth a message"
 
@@ -41,6 +42,47 @@ def _contains(text: str, term: str) -> bool:
     return re.search(rf"(?<![a-z0-9]){re.escape(term.lower())}(?![a-z0-9])", text) is not None
 
 
+# "54cm", "Size: 54" and "sz 54" say it plainly. A bare "54" might be something else.
+PLAIN_SIZE = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d)?)\s?cm\b|\b(?:size|sz)\W{0,3}(\d{1,3}(?:\.\d)?)(?!\d)", re.I)
+BARE_SIZE = re.compile(r"(?<![\w.$/])(\d{1,3}(?:\.\d)?)(?![\w./])")
+SIZE_SPAN = 15  # numbers further than this from the wanted size are something else, like 42cm handlebars
+
+
+def _other_size(title: str, sizes: list[str], pattern: re.Pattern) -> str | None:
+    """A size the title gives, when it gives none of the wanted ones."""
+    if not sizes or any(mentions(title, s) for s in sizes):
+        return None
+    try:
+        wanted = [float(s) for s in sizes]
+    except ValueError:
+        return None  # sizes like M and L are too easy to misread in a title
+    for m in pattern.finditer(title):
+        found = next(g for g in m.groups() if g)
+        if any(abs(float(found) - w) <= SIZE_SPAN for w in wanted):
+            return found
+    return None
+
+
+class Promise(IntEnum):
+    """How likely a listing is to be the right thing, going by its title. Lowest is judged first."""
+
+    RIGHT_SIZE = 0
+    RIGHT_NAME = 1
+    UNCLEAR = 2
+    MAYBE_OTHER_SIZE = 3
+
+
+def promise(l: Listing, s: SearchConfig) -> Promise:
+    # A shop listing only exists when the shop has a wanted size in stock.
+    if s.sizes and (l.site == "shops" or any(mentions(l.title, size) for size in s.sizes)):
+        return Promise.RIGHT_SIZE
+    if _other_size(l.title, s.sizes, BARE_SIZE):
+        return Promise.MAYBE_OTHER_SIZE
+    if all(mentions(l.title, word) for word in s.query.split()):
+        return Promise.RIGHT_NAME
+    return Promise.UNCLEAR
+
+
 def prefilter(l: Listing, s: SearchConfig) -> tuple[bool, str]:
     """Fast checks before spending a page load or an API call."""
     if l.price is not None:
@@ -55,6 +97,8 @@ def prefilter(l: Listing, s: SearchConfig) -> tuple[bool, str]:
             return False, f"excluded term: {term}"
     if s.include_any and not any(_contains(text, t) for t in s.include_any):
         return False, "no include term"
+    if l.site != "shops" and (size := _other_size(l.title, s.sizes, PLAIN_SIZE)):
+        return False, f"title says size {size}"
     return True, "ok"
 
 

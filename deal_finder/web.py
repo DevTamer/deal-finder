@@ -66,11 +66,13 @@ def typical_price(rows, search: SearchConfig) -> dict:
     """What sellers ask for this item. Each listing counts once, at its latest price.
 
     Listings with excluded words are left out. Ones outside the price range are kept, because
-    cutting them would pull the middle towards the range you happened to search.
+    cutting them would pull the middle towards the range you happened to search. So are other
+    sizes: they sell for about the same, and there are too few of one size to go by.
     """
+    any_size = replace(search, sizes=[])
     prices = [
         r["price"] for r in rows
-        if r["price"] and prefilter(replace(_as_listing(r), price=None), search)[0]
+        if r["price"] and prefilter(replace(_as_listing(r), price=None), any_size)[0]
     ]
     if len(prices) < MIN_SAMPLE:
         return {"count": len(prices), "median": None, "low": None, "high": None}
@@ -85,7 +87,7 @@ def item_info(search: SearchConfig, rows) -> dict:
         "include_any": search.include_any, "exclude_any": search.exclude_any,
         "criteria": search.criteria.strip(),
         "craigslist_regions": search.craigslist_regions, "craigslist_category": search.craigslist_category,
-        "shop_sizes": search.shop_sizes,
+        "sizes": search.sizes,
         "typical": typical_price(rows, search),
     }
 

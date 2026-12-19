@@ -10,7 +10,7 @@ ntfy. One person, low volume, their own signed-in browser profile.
 - `deal_finder/browser.py`: Playwright persistent context on the dedicated profile (`.chrome-profile/`), page loading, pauses, block detection
 - `deal_finder/sites/`: one adapter per site (`search_urls`, `parse_results`, `detail_text`); registry in `sites/__init__.py`
 - `deal_finder/sites/shops.py`: shop stock over plain HTTP (Shopify `products.json`, plus Lebel's pages). Shops come from `shops` in `config.yaml`; each is blocked, paused and logged under its own name. `ShopStock` in `cli.py` downloads each at most once per run and every `shops_every_hours`
-- `deal_finder/evaluate.py`: keyword/price prefilter, Claude prompt and JSON parsing
+- `deal_finder/evaluate.py`: keyword/price/size prefilter, `promise` (which titles to judge first), Claude prompt and JSON parsing. A run searches every site first (`triage`), then judges what is left in that order (`judge`), both in `cli.py`
 - `deal_finder/store.py`: SQLite (`listings`, `price_history`, `pending_alerts`, `events`); new / seen / price-drop logic and block cooldowns. A dry run works on `scratch_copy()`, never the real file
 - `deal_finder/notify.py`: ntfy JSON publish. Alerts are queued in `pending_alerts` first and removed once sent (`deliver`, `retry_alerts` in `cli.py`)
 - `deal_finder/web.py` and `deal_finder/ui/`: local page for browsing listings, standard library server and plain JS, no build step. Listing text is untrusted: insert it with `textContent` only

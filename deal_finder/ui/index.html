@@ -68,6 +68,7 @@
       <textarea name="criteria" rows="6" placeholder="Size, condition, must-haves. Claude scores each listing against this."></textarea>
     </label>
     <label id="share" class="check" hidden><input type="checkbox" name="share"><span></span></label>
+    <label>Sizes<input name="sizes" autocomplete="off" placeholder="61"><span class="hint">Skips listings whose title gives another size, like 54cm. Leave empty for any size.</span></label>
     <label>Skip listings with any of these words<input name="exclude_any" autocomplete="off" placeholder="wanted, parts, frame only"></label>
     <label>Only listings with at least one of these words<input name="include_any" autocomplete="off" placeholder="Optional"></label>
     <fieldset>
@@ -80,7 +81,6 @@
       <label>Craigslist regions<input name="craigslist_regions" autocomplete="off" placeholder="orangecounty, losangeles"></label>
       <label>Craigslist category<input name="craigslist_category" autocomplete="off"><span class="hint">bia is bicycles, sss is everything for sale</span></label>
     </div>
-    <label id="shops-fields">Sizes to look for in shops<input name="shop_sizes" autocomplete="off" placeholder="61"><span class="hint">Shops list every size of a bike together. Leave empty for any size.</span></label>
     <p id="cost" class="hint"></p>
     <p id="form-error" class="error" role="alert"></p>
     <div class="actions">

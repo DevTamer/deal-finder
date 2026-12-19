@@ -74,6 +74,11 @@ def looks_blocked(title: str, text: str) -> bool:
     return any(marker in hay for marker in BLOCK_MARKERS)
 
 
+def mentions(text: str, term: str) -> bool:
+    """'61' is in 'Grey / 61' and 'Size: 61cm', but not in '1961' or '6.1'."""
+    return re.search(rf"(?<![a-z0-9.]){re.escape(term.lower())}(?:\s?cm)?(?![a-z0-9])", text.lower()) is not None
+
+
 def clean(text: str | None) -> str:
     return " ".join((text or "").split())
 

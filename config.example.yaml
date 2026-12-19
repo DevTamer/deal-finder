@@ -19,7 +19,7 @@ ntfy:
 claude:
   enabled: true
   model: claude-haiku-5-5
-  max_evaluations_per_run: 15
+  max_evaluations_per_run: 20
   min_discount_percent: 10       # under this much below Claude's fair price, a listing scores 6 at most
   # API key: read from ANTHROPIC_API_KEY in .env
 
@@ -29,7 +29,7 @@ claude:
 #   allowed_hosts: [my-mac.my-tailnet.ts.net]
 
 database: deals.db
-max_detail_pages_per_run: 8      # listing pages opened per run to read descriptions (size, components)
+max_detail_pages_per_run: 20     # listing pages opened per run to read descriptions (size, components)
 block_cooldown_hours: 12         # after a CAPTCHA/block page, leave that site alone this long
 
 # Shops to look in for searches with "shops" in their sites. Plain requests, no browser.
@@ -73,6 +73,7 @@ searches:
     craigslist_category: bia      # bicycles
     min_price: 500
     max_price: 2000
+    sizes: ["58", "61"]           # skip titles that give another size; leave out for any size
     exclude_any: [wanted, wtb, kids, youth, "frame only", frameset, parts, "e-bike", turbo]
     criteria: &road_criteria |
       Buyer is 6'2" (188 cm) with a 33-34 inch inseam and is not very flexible.

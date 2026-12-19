@@ -8,18 +8,21 @@ import random
 import sys
 import time
 import webbrowser
+from collections import Counter
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import notify, schedule
 from .browser import get_page, load, open_browser, pause
 from .config import Config, ConfigError, SearchConfig, ShopConfig, load_config
-from .evaluate import Evaluator, prefilter
+from .evaluate import Evaluator, prefilter, promise
 from .lock import Busy, hold_lock
 from .sites import SITES, BlockedError, Listing
+from .sites.base import Site
 from .sites.shops import fetch_products, to_listing
-from .store import Store
+from .store import SeenResult, Store
 
 LOGIN_URLS = [
     "https://accounts.craigslist.org/login",
@@ -101,8 +104,20 @@ class ShopStock:
         return [l for l in found if l]
 
 
-def handle_listing(l, seen, search, site, page, cfg, store, evaluator, budget, dry_run) -> str:
-    """Returns a short outcome label for the run summary."""
+@dataclass
+class Waiting:
+    """A listing that passed the cheap checks and needs a verdict."""
+
+    listing: Listing
+    seen: SeenResult
+    search: SearchConfig
+    site_name: str  # the shop's own name for a shop
+    site: Site
+    position: int   # in its site's results
+
+
+def triage(l, seen, search, cfg, store, dry_run) -> str | None:
+    """Everything that needs no page load and no Claude. Returns an outcome, or None if it needs judging."""
     if seen.status == "price_drop" and seen.notified:
         if not cfg.ntfy.notify_price_drops:
             return "drop-ignored"
@@ -111,22 +126,25 @@ def handle_listing(l, seen, search, site, page, cfg, store, evaluator, budget, d
         payload = notify.deal_payload(cfg.ntfy.topic, l, None, "price_drop", seen.old_price)
         deliver(cfg, store, payload, dry_run)
         return "notified-drop"
-
     if seen.evaluated:
         return "already-evaluated"
+    ok, _ = prefilter(l, search)
+    return None if ok else "filtered"
 
-    ok, why = prefilter(l, search)
-    if not ok:
-        return "filtered"
 
+def judge(w: Waiting, page, cfg, store, evaluator, budget, dry_run) -> str:
+    """Read the listing's page, ask Claude, and alert if it is good. Returns an outcome."""
+    l, search = w.listing, w.search
+    if evaluator is not None and budget.evals <= 0:
+        return "deferred"  # picked up next run; opening its page now would be wasted
     if search.fetch_details and not l.description:
         if budget.details <= 0:
             return "deferred"  # judged with its description next run, not on the title alone
+        budget.details -= 1  # a page that fails to load counts too
         pause(cfg.browser, scale=0.6)
         load(page, l.url, cfg.browser, scroll_steps=1)
-        l.description = site.detail_text(page)
+        l.description = w.site.detail_text(page)
         store.save_description(l)
-        budget.details -= 1
         ok, why = prefilter(l, search)  # description may reveal an exclude term
         if not ok:
             store.save_evaluation(l, {"score": 0, "verdict": "filtered", "reason": why, "is_match": False})
@@ -134,8 +152,6 @@ def handle_listing(l, seen, search, site, page, cfg, store, evaluator, budget, d
 
     evaluation = None
     if evaluator is not None:
-        if budget.evals <= 0:
-            return "deferred"  # picked up next run
         try:
             evaluation = evaluator.evaluate(l, search)
         except Exception as e:  # network/API problems should not kill the run
@@ -146,7 +162,7 @@ def handle_listing(l, seen, search, site, page, cfg, store, evaluator, budget, d
     store.save_evaluation(l, evaluation)
     score = evaluation.get("score", 0) if evaluation else None
     if evaluation is None or score >= cfg.ntfy.min_score:
-        payload = notify.deal_payload(cfg.ntfy.topic, l, evaluation, seen.status, seen.old_price)
+        payload = notify.deal_payload(cfg.ntfy.topic, l, evaluation, w.seen.status, w.seen.old_price)
         deliver(cfg, store, payload, dry_run)
         store.mark_notified(l)
         return "notified"
@@ -210,11 +226,27 @@ def cmd_run(cfg: Config, args) -> int:
     store = db.scratch_copy() if args.dry_run else db
     budget = Budget(cfg.max_detail_pages_per_run, cfg.claude.max_evaluations_per_run)
     blocked: set[str] = set()
-    tally: dict[str, int] = {}
+    tally: Counter[str] = Counter()
+    waiting: dict[tuple[str, str], Waiting] = {}  # by listing, so two searches cannot both judge it
     stock = ShopStock(cfg, store, force=bool(args.site and "shops" in args.site))
     if len(stock.due) < len(cfg.shops) and any("shops" in s.sites for s in searches):
         log(f"Shops checked in the last {cfg.shops_every_hours:g}h are skipped. Use --site shops to check now.")
     loads = 0
+
+    def on_block(site_name: str, search: SearchConfig, e: BlockedError) -> None:
+        blocked.add(site_name)
+        # Always the real database: a block seen in a dry run still needs the cooldown.
+        db.log_event("blocked", site_name, search.name, str(e))
+        log(f"BLOCKED: {e}")
+        text = (
+            f"{site_name} showed a CAPTCHA or block page. Skipping it for {cfg.block_cooldown_hours:.0f}h. "
+            f"Open it in the deal-finder profile (deal-finder login) to check."
+        )
+        deliver(cfg, store, notify.alert_payload(cfg.ntfy.topic, f"deal-finder paused {site_name}", text), args.dry_run)
+
+    def on_error(site_name: str, search: SearchConfig, e: Exception) -> None:
+        store.log_event("error", site_name, search.name, repr(e))
+        log(f"ERROR {site_name} / {search.name}: {e!r}")
 
     with run_lock(cfg.base_dir), open_browser(cfg.browser) as ctx:
         if not args.dry_run:
@@ -243,33 +275,35 @@ def cmd_run(cfg: Config, args) -> int:
                     store.log_event("search", site_name, search.name, str(len(listings)))
                     if not listings and not shop:
                         log(f"  0 results. If the site changed its markup, run: deal-finder snapshot --site {site_name}")
-                    for l in listings:
+                    for position, l in enumerate(listings):
                         seen = store.upsert(l)
                         store.save_description(l)
-                        outcome = handle_listing(
-                            l, seen, search, site, page, cfg, store, evaluator, budget, args.dry_run
-                        )
-                        tally[outcome] = tally.get(outcome, 0) + 1
+                        if l.key in waiting:
+                            continue
+                        outcome = triage(l, seen, search, cfg, store, args.dry_run)
+                        if outcome is None:
+                            waiting[l.key] = Waiting(l, seen, search, site_name, site, position)
+                        else:
+                            tally[outcome] += 1
                 except BlockedError as e:
-                    blocked.add(site_name)
-                    # Always the real database: a block seen in a dry run still needs the cooldown.
-                    db.log_event("blocked", site_name, search.name, str(e))
-                    log(f"BLOCKED: {e}")
-                    deliver(
-                        cfg,
-                        store,
-                        notify.alert_payload(
-                            cfg.ntfy.topic,
-                            f"deal-finder paused {site_name}",
-                            f"{site_name} showed a CAPTCHA or block page. Skipping it for "
-                            f"{cfg.block_cooldown_hours:.0f}h. Open it in the deal-finder profile "
-                            f"(deal-finder login) to check.",
-                        ),
-                        args.dry_run,
-                    )
+                    on_block(site_name, search, e)
                 except Exception as e:
-                    store.log_event("error", site_name, search.name, repr(e))
-                    log(f"ERROR {site_name} / {search.name}: {e!r}")
+                    on_error(site_name, search, e)
+
+        # Only now, so the capped page loads go to the likeliest listings of all the sites.
+        # Equally likely ones take turns by site, top results first.
+        for w in sorted(waiting.values(), key=lambda w: (promise(w.listing, w.search), w.position)):
+            if w.site_name in blocked:
+                tally["deferred"] += 1
+                continue
+            try:
+                tally[judge(w, page, cfg, store, evaluator, budget, args.dry_run)] += 1
+            except BlockedError as e:
+                on_block(w.site_name, w.search, e)
+                tally["deferred"] += 1
+            except Exception as e:
+                on_error(w.site_name, w.search, e)
+                tally["page-error"] += 1
 
     store.close()
     db.close()
